@@ -104,8 +104,8 @@
 <body>
 <header>
   <div class="brand">
-    <h1>Doanks EIS — Máy Đo Trở Kháng Điện Hóa (BLE)</h1>
-    <small>Kết nối Bluetooth trực tiếp tới mạch HELPStat Doanks (AD5941 + ESP32) trên Máy tính & Điện thoại Android</small>
+    <h1>Hệ Thống Đo Phổ Trở Kháng Điện Hóa</h1>
+    <small>Thiết bị cầm tay ESP32 &amp; AD5941 — Giao tiếp Bluetooth BLE</small>
   </div>
   <div class="actions">
     <span id="statusBadge" class="badge">Chưa kết nối</span>
@@ -121,7 +121,7 @@
 <main>
   <!-- Sidebar SETTINGS -->
   <section class="card">
-    <h2>Thông số cài đặt đo EIS</h2>
+    <h2>Thông số cài đặt đo</h2>
     <div class="grid2">
       <div class="field">
         <label>Tần số bắt đầu (Hz)</label>
@@ -140,11 +140,11 @@
         <input id="rcalVal" type="number" value="10000" step="any">
       </div>
       <div class="field">
-        <label>Số chu kỳ lặp (0 = 1 lượt)</label>
+        <label>Số chu kỳ lặp</label>
         <input id="numCycles" type="number" value="0" min="0" max="10">
       </div>
       <div class="field">
-        <label>Thời gian chờ (giây)</label>
+        <label>Thời gian chờ (s)</label>
         <input id="delaySecs" type="number" value="0" min="0">
       </div>
       <div class="field">
@@ -158,66 +158,66 @@
       <div class="field">
         <label>Hệ số đệm kích thích</label>
         <select id="extGain">
-          <option value="1" selected>1 (x1/4 — Chuẩn EIS)</option>
-          <option value="0">0 (x2 — Biên độ lớn)</option>
+          <option value="1" selected>x1/4</option>
+          <option value="0">x2</option>
         </select>
       </div>
       <div class="field">
         <label>Hệ số DAC phát sóng</label>
         <select id="dacGain">
-          <option value="1" selected>1 (x1/5 — 10 mVpp)</option>
-          <option value="0">0 (x1 — 50 mVpp)</option>
+          <option value="1" selected>x1/5</option>
+          <option value="0">x1</option>
         </select>
       </div>
       <div class="field">
-        <label>Ước lượng Rct ban đầu (Ω)</label>
+        <label>Ước lượng Rct (Ω)</label>
         <input id="rctEst" type="number" value="10000" step="any">
       </div>
       <div class="field">
-        <label>Ước lượng Rs ban đầu (Ω)</label>
+        <label>Ước lượng Rs (Ω)</label>
         <input id="rsEst" type="number" value="150" step="any">
       </div>
       <div class="field">
-        <label>Thư mục lưu thẻ SD</label>
+        <label>Thư mục thẻ SD</label>
         <input id="folderName" type="text" value="doanks">
       </div>
       <div class="field">
-        <label>Tên file lưu thẻ SD</label>
+        <label>Tên file thẻ SD</label>
         <input id="fileName" type="text" value="eis_web.csv">
       </div>
     </div>
     <div style="margin-top:10px; display:flex; gap:8px;">
       <button id="btnApply" class="btn-primary" style="flex:1;" disabled>Gửi cài đặt xuống mạch</button>
     </div>
-    <div id="logBox" class="log">Mở bằng Chrome hoặc Edge (Máy tính hoặc Android), bật Bluetooth rồi bấm "Kết nối Bluetooth".</div>
+    <div id="logBox" class="log">Sẵn sàng kết nối Bluetooth với thiết bị.</div>
   </section>
 
   <!-- Main Plots & Data -->
   <section>
     <div class="stats">
-      <div class="stat"><div class="lbl">Rct (Điện trở truyền điện tích)</div><div class="val" id="valRct">-- Ω</div></div>
-      <div class="stat"><div class="lbl">Rs (Điện trở dung dịch)</div><div class="val" id="valRs">-- Ω</div></div>
-      <div class="stat"><div class="lbl">Số điểm đã nhận (Trực tiếp)</div><div class="val" id="valCount">0</div></div>
+      <div class="stat"><div class="lbl">Điện trở truyền điện tích Rct</div><div class="val" id="valRct">-- Ω</div></div>
+      <div class="stat"><div class="lbl">Điện trở dung dịch Rs</div><div class="val" id="valRs">-- Ω</div></div>
+      <div class="stat"><div class="lbl">Số điểm đo</div><div class="val" id="valCount">0</div></div>
     </div>
 
     <div class="card charts-top">
-      <h2>Đồ thị Nyquist (Trở kháng thực Zreal theo -Zimag)</h2>
+      <h2>Đồ thị Nyquist</h2>
       <canvas id="cvNyquist"></canvas>
     </div>
 
     <div class="charts-bottom">
       <div class="card">
-        <h2>Đồ thị Bode — Biên độ (|Z| theo log₁₀ f)</h2>
+        <h2>Đồ thị Bode — Biên độ</h2>
         <canvas id="cvMag"></canvas>
       </div>
       <div class="card">
-        <h2>Đồ thị Bode — Góc pha (° theo log₁₀ f)</h2>
+        <h2>Đồ thị Bode — Góc pha</h2>
         <canvas id="cvPhase"></canvas>
       </div>
     </div>
 
     <div class="card">
-      <h2>Bảng dữ liệu đo trực tiếp (Rê chuột/chạm để tra điểm trên đồ thị)</h2>
+      <h2>Bảng dữ liệu đo</h2>
       <div class="tbl-wrap">
         <table>
           <thead>
