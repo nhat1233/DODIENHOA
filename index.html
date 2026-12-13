@@ -383,13 +383,19 @@ async function saveToSD() {
   if (!bleDevice || !bleDevice.gatt.connected || !chars.START) return;
   try {
     const folder = $('folderName').value.trim() || 'doanks';
-    let fname = $('fileName').value.trim() || 'eis_web.csv';
-    if (!fname.toLowerCase().endsWith('.csv')) fname += '.csv';
+    const curName = ($('fileName').value.trim() || 'eis_web.csv').replace(/\.csv$/i, '');
+    const inputName = prompt(`Nhập tên file muốn lưu vào thẻ nhớ SD (thư mục /${folder}/):`, curName);
+    if (inputName === null) return; // Người dùng bấm Hủy
+    let cleanName = inputName.trim().replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+    if (!cleanName) cleanName = 'eis_data';
+    if (!cleanName.toLowerCase().endsWith('.csv')) cleanName += '.csv';
+    $('fileName').value = cleanName;
+
     await writeStr('FOLDERNAME', folder);
-    await writeStr('FILENAME', fname);
+    await writeStr('FILENAME', cleanName);
     await new Promise(r => setTimeout(r, 80));
     await chars.START.writeValue(new Uint8Array([2]));
-    log(`Đã gửi lệnh LƯU THẺ NHỚ SD → /${folder}/${fname}`);
+    log(`Đã gửi lệnh LƯU THẺ NHỚ SD → /${folder}/${cleanName}`);
   } catch (err) {
     log('Lỗi gửi lệnh lưu thẻ nhớ SD: ' + err.message);
   }
