@@ -111,6 +111,7 @@
     <span id="statusBadge" class="badge">Chưa kết nối</span>
     <button id="btnConnect" class="btn-primary">Kết nối Bluetooth</button>
     <button id="btnStart" class="btn-start" disabled>BẮT ĐẦU ĐO</button>
+    <button id="btnSaveSD" class="btn-primary" style="background:var(--amber);color:#451a03;" disabled>Lưu thẻ nhớ SD</button>
     <button id="btnClear" class="btn-sec">Xóa đồ thị</button>
     <button id="btnCSV" class="btn-sec" disabled>Tải file CSV</button>
     <button id="btnPNG" class="btn-sec" disabled>Lưu ảnh PNG</button>
@@ -291,7 +292,8 @@ async function connectBLE() {
       setStatus('Đã ngắt kết nối');
       $('btnStart').disabled = true;
       $('btnApply').disabled = true;
-      $('btnConnect').textContent = 'Kết nối Bluetooth (HELPStat)';
+      $('btnSaveSD').disabled = true;
+      $('btnConnect').textContent = 'Kết nối Bluetooth';
       log('Mất kết nối BLE với HELPStat.');
     });
     const server = await bleDevice.gatt.connect();
@@ -374,6 +376,22 @@ async function applySettings() {
     log('Đã cập nhật SETTINGS thành công!');
   } catch (err) {
     log('Lỗi gửi SETTINGS: ' + err.message);
+  }
+}
+
+async function saveToSD() {
+  if (!bleDevice || !bleDevice.gatt.connected || !chars.START) return;
+  try {
+    const folder = $('folderName').value.trim() || 'doanks';
+    let fname = $('fileName').value.trim() || 'eis_web.csv';
+    if (!fname.toLowerCase().endsWith('.csv')) fname += '.csv';
+    await writeStr('FOLDERNAME', folder);
+    await writeStr('FILENAME', fname);
+    await new Promise(r => setTimeout(r, 80));
+    await chars.START.writeValue(new Uint8Array([2]));
+    log(`Đã gửi lệnh LƯU THẺ NHỚ SD → /${folder}/${fname}`);
+  } catch (err) {
+    log('Lỗi gửi lệnh lưu thẻ nhớ SD: ' + err.message);
   }
 }
 
@@ -548,6 +566,7 @@ function updateUI() {
   $('valCount').textContent = points.length;
   $('btnCSV').disabled = points.length === 0;
   $('btnPNG').disabled = points.length === 0;
+  $('btnSaveSD').disabled = !(points.length > 0 && bleDevice && bleDevice.gatt.connected);
   renderPlotsOnly();
 
   $('tblBody').innerHTML = points.map((p, i) =>
@@ -561,6 +580,7 @@ $('btnConnect').onclick = () => {
 };
 $('btnApply').onclick = applySettings;
 $('btnStart').onclick = startSweep;
+$('btnSaveSD').onclick = saveToSD;
 $('btnClear').onclick = () => { points.length = 0; updateUI(); };
 
 $('btnCSV').onclick = () => {
