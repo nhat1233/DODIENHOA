@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+<title>HELPStat Doanks — Đo Phổ Trở Kháng Điện Hóa (EIS)</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8;
+    --accent: #38bdf8; --green: #22c55e; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.45;
+  }
+  header {
+    background: #111c33; border-bottom: 1px solid var(--border);
+    padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 12px;
+  }
+  .brand h1 { margin: 0; font-size: 1.25rem; color: var(--accent); }
+  .brand small { color: var(--muted); font-size: 0.85rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .badge {
+    padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+    background: #334155; color: #cbd5e1;
+  }
+  .badge.ok { background: rgba(34,197,94,.2); color: #4ade80; border: 1px solid rgba(34,197,94,.4); }
+  .badge.run { background: rgba(245,158,11,.2); color: #fbbf24; border: 1px solid rgba(245,158,11,.4); }
+  button {
+    border: none; border-radius: 8px; padding: 9px 15px; font-weight: 600;
+    cursor: pointer; font-size: 0.88rem; transition: .15s;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #082f49; }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+  .btn-start { background: var(--green); color: #052e16; }
+  .btn-start:hover:not(:disabled) { filter: brightness(1.1); }
+  .btn-sec { background: #334155; color: var(--text); }
+  .btn-sec:hover:not(:disabled) { background: #475569; }
+  .btn-danger { background: rgba(239,68,68,.2); color: #fca5a5; border: 1px solid rgba(239,68,68,.4); }
+  main {
+    max-width: 1440px; margin: 0 auto; padding: 16px;
+    display: grid; grid-template-columns: 320px 1fr; gap: 16px;
+  }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0; font-size: 0.98rem; color: #e2e8f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field label { display: block; font-size: 0.76rem; color: var(--muted); margin-bottom: 3px; }
+  .field input, .field select {
+    width: 100%; background: #0f172a; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 8px; font-size: 0.86rem;
+  }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stat {
+    background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  .stat .lbl { font-size: 0.76rem; color: var(--muted); }
+  .stat .val { font-size: 1.25rem; font-weight: 700; color: var(--accent); margin-top: 2px; }
+  .charts-top { margin-bottom: 14px; }
+  .charts-bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 760px) { .charts-bottom { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%; height: 290px; background: #0b1220;
+    border-radius: 8px; border: 1px solid var(--border); display: block;
+  }
+  .charts-bottom canvas { height: 235px; }
+  .tbl-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #263348; }
+  th { background: #111c33; color: var(--muted); position: sticky; top: 0; }
+  td:first-child, th:first-child { text-align: center; }
+  .log {
+    margin-top: 10px; background: #0b1220; border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; height: 110px; overflow: auto;
+    font-family: Consolas, monospace; font-size: 0.76rem; color: #94a3b8;
+  }
+  tr.hl { background: rgba(56,189,248,0.22) !important; color: #fff; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: rgba(56,189,248,0.14); }
+  #tooltip {
+    position: fixed; pointer-events: none; z-index: 9999; display: none;
+    background: rgba(15, 23, 42, 0.95); border: 1px solid var(--accent);
+    border-radius: 8px; padding: 8px 10px; font-size: 0.8rem;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); color: #f8fafc; min-width: 175px;
+  }
+  #tooltip .tt-title { font-weight: 700; color: var(--accent); margin-bottom: 4px; border-bottom: 1px solid #334155; padding-bottom: 3px; }
+  #tooltip .tt-row { display: flex; justify-content: space-between; gap: 12px; }
+  #tooltip .tt-row span:first-child { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Doanks EIS — Máy Đo Trở Kháng Điện Hóa (BLE)</h1>
+    <small>Kết nối Bluetooth trực tiếp tới mạch HELPStat Doanks (AD5941 + ESP32) trên Máy tính & Điện thoại Android</small>
+  </div>
+  <div class="actions">
+    <span id="statusBadge" class="badge">Chưa kết nối</span>
+    <button id="btnConnect" class="btn-primary">Kết nối Bluetooth</button>
+    <button id="btnStart" class="btn-start" disabled>BẮT ĐẦU ĐO</button>
+    <button id="btnClear" class="btn-sec">Xóa đồ thị</button>
+    <button id="btnCSV" class="btn-sec" disabled>Tải file CSV</button>
+    <button id="btnPNG" class="btn-sec" disabled>Lưu ảnh PNG</button>
+  </div>
+</header>
+
+<main>
+  <!-- Sidebar SETTINGS -->
+  <section class="card">
+    <h2>Thông số cài đặt đo EIS</h2>
+    <div class="grid2">
+      <div class="field">
+        <label>Tần số bắt đầu (Hz)</label>
+        <input id="startFreq" type="number" value="100000" step="any">
+      </div>
+      <div class="field">
+        <label>Tần số kết thúc (Hz)</label>
+        <input id="endFreq" type="number" value="10" step="any">
+      </div>
+      <div class="field">
+        <label>Số điểm / thập phân</label>
+        <input id="numPoints" type="number" value="6" min="1" max="30">
+      </div>
+      <div class="field">
+        <label>Điện trở chuẩn Rcal (Ω)</label>
+        <input id="rcalVal" type="number" value="10000" step="any">
+      </div>
+      <div class="field">
+        <label>Số chu kỳ lặp (0 = 1 lượt)</label>
+        <input id="numCycles" type="number" value="0" min="0" max="10">
+      </div>
+      <div class="field">
+        <label>Thời gian chờ (giây)</label>
+        <input id="delaySecs" type="number" value="0" min="0">
+      </div>
+      <div class="field">
+        <label>Thế phân cực Bias (mV)</label>
+        <input id="biasVolt" type="number" value="0" step="any">
+      </div>
+      <div class="field">
+        <label>Thế gốc Zero (mV)</label>
+        <input id="zeroVolt" type="number" value="0" step="any">
+      </div>
+      <div class="field">
+        <label>Hệ số đệm kích thích</label>
+        <select id="extGain">
+          <option value="1" selected>1 (x1/4 — Chuẩn EIS)</option>
+          <option value="0">0 (x2 — Biên độ lớn)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Hệ số DAC phát sóng</label>
+        <select id="dacGain">
+          <option value="1" selected>1 (x1/5 — 10 mVpp)</option>
+          <option value="0">0 (x1 — 50 mVpp)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Ước lượng Rct ban đầu (Ω)</label>
+        <input id="rctEst" type="number" value="10000" step="any">
+      </div>
+      <div class="field">
+        <label>Ước lượng Rs ban đầu (Ω)</label>
+        <input id="rsEst" type="number" value="150" step="any">
+      </div>
+      <div class="field">
+        <label>Thư mục lưu thẻ SD</label>
+        <input id="folderName" type="text" value="doanks">
+      </div>
+      <div class="field">
+        <label>Tên file lưu thẻ SD</label>
+        <input id="fileName" type="text" value="eis_web.csv">
+      </div>
+    </div>
+    <div style="margin-top:10px; display:flex; gap:8px;">
+      <button id="btnApply" class="btn-primary" style="flex:1;" disabled>Gửi cài đặt xuống mạch</button>
+    </div>
+    <div id="logBox" class="log">Mở bằng Chrome hoặc Edge (Máy tính hoặc Android), bật Bluetooth rồi bấm "Kết nối Bluetooth".</div>
+  </section>
+
+  <!-- Main Plots & Data -->
+  <section>
+    <div class="stats">
+      <div class="stat"><div class="lbl">Rct (Điện trở truyền điện tích)</div><div class="val" id="valRct">-- Ω</div></div>
+      <div class="stat"><div class="lbl">Rs (Điện trở dung dịch)</div><div class="val" id="valRs">-- Ω</div></div>
+      <div class="stat"><div class="lbl">Số điểm đã nhận (Trực tiếp)</div><div class="val" id="valCount">0</div></div>
+    </div>
+
+    <div class="card charts-top">
+      <h2>Đồ thị Nyquist (Trở kháng thực Zreal theo -Zimag)</h2>
+      <canvas id="cvNyquist"></canvas>
+    </div>
+
+    <div class="charts-bottom">
+      <div class="card">
+        <h2>Đồ thị Bode — Biên độ (|Z| theo log₁₀ f)</h2>
+        <canvas id="cvMag"></canvas>
+      </div>
+      <div class="card">
+        <h2>Đồ thị Bode — Góc pha (° theo log₁₀ f)</h2>
+        <canvas id="cvPhase"></canvas>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Bảng dữ liệu đo trực tiếp (Rê chuột/chạm để tra điểm trên đồ thị)</h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th>STT</th><th>Tần số (Hz)</th><th>Biên độ |Z| (Ω)</th><th>Góc pha (°)</th><th>Z thực (Ω)</th><th>-Z ảo (Ω)</th></tr>
+          </thead>
+          <tbody id="tblBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="tooltip"></div>
+
+<script>
+const UUID = {
+  SERVICE:     '4fafc201-1fb5-459e-8fcc-c5c9c331914b',
+  START:       'beb5483e-36e1-4688-b7f5-ea07361b26a8',
+  RCT:         'a5d42ee9-0551-4a23-a1b7-74eea28aa083',
+  RS:          '192fa626-1e5a-4018-8176-5debff81a6c6',
+  NUMCYCLES:   '8117179a-b8ee-433c-96da-65816c5c92dd',
+  NUMPOINTS:   '359a6d93-9007-41f6-bbbe-f92bc17db383',
+  STARTFREQ:   '5b0210d0-cd21-4011-9882-db983ba7e1fc',
+  ENDFREQ:     '3507abdc-2353-486b-a3d5-dd831ee4bb18',
+  RCALVAL:     '4f7d237e-a358-439e-8771-4ab7f81473fa',
+  BIASVOLT:    '62df1950-23f9-4acd-8473-61a421d4cf07',
+  ZEROVOLT:    '60d57f7b-6e41-41e5-bd44-0e23638e90d2',
+  DELAYSECS:   '57a7466e-c0e1-4f6e-aea4-99ef4f360d24',
+  EXTGAIN:     'e17e690a-16e8-4c70-b958-73e41d4afff0',
+  DACGAIN:     '36377d50-6ba7-4cc1-825a-42746c4028dc',
+  FOLDERNAME:  '02193c1e-4afe-4211-b64f-e878e9d6c0a4',
+  FILENAME:    'd07519f0-1c45-461a-9b8e-fcaad4e53f0c',
+  CURRENTFREQ: '893028d3-54b4-4d59-a03b-ece286572e4a',
+  REAL:        '67c0488c-e330-438c-a88d-59abfcfbb527',
+  IMAG:        'e080f979-bb39-4151-8082-755e3ae6f055',
+  PHASE:       '6a5a437f-4e3c-4a57-bf99-c4859f6ac411',
+  MAGNITUDE:   '06192c1e-8588-4808-91b8-c4f1d650893d'
+};
+
+let bleDevice = null, bleService = null;
+const chars = {};
+const points = [];
+let pending = {};
+let hoverIdx = -1;
+const plotMeta = {};
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+const $ = id => document.getElementById(id);
+function log(msg) {
+  const b = $('logBox');
+  const t = new Date().toLocaleTimeString();
+  b.innerHTML += `<div>[${t}] ${msg}</div>`;
+  b.scrollTop = b.scrollHeight;
+}
+function setStatus(txt, cls='') {
+  const s = $('statusBadge');
+  s.textContent = txt;
+  s.className = 'badge ' + cls;
+}
+
+async function connectBLE() {
+  if (!navigator.bluetooth) {
+    alert('Trình duyệt này không hỗ trợ Web Bluetooth! Hãy mở file này bằng Google Chrome hoặc Microsoft Edge.');
+    return;
+  }
+  try {
+    log('Đang quét thiết bị BLE HELPStat...');
+    bleDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'HELPStat' }],
+      optionalServices: [UUID.SERVICE]
+    });
+    bleDevice.addEventListener('gattserverdisconnected', () => {
+      setStatus('Đã ngắt kết nối');
+      $('btnStart').disabled = true;
+      $('btnApply').disabled = true;
+      $('btnConnect').textContent = 'Kết nối Bluetooth (HELPStat)';
+      log('Mất kết nối BLE với HELPStat.');
+    });
+    const server = await bleDevice.gatt.connect();
+    bleService = await server.getPrimaryService(UUID.SERVICE);
+
+    for (const [k, u] of Object.entries(UUID)) {
+      if (k === 'SERVICE') continue;
+      try { chars[k] = await bleService.getCharacteristic(u); } catch(e) {}
+    }
+
+    // Subscribe to live notifications
+    const sub = async (key, fn) => {
+      if (!chars[key]) return;
+      await chars[key].startNotifications();
+      chars[key].addEventListener('characteristicvaluechanged', e => {
+        const str = dec.decode(e.target.value).trim();
+        fn(str);
+      });
+    };
+
+    await sub('CURRENTFREQ', v => { pending = { freq: parseFloat(v) }; });
+    await sub('REAL',        v => { pending.real = parseFloat(v); });
+    await sub('IMAG',        v => { pending.imag = parseFloat(v); });
+    await sub('PHASE',       v => { pending.phase = parseFloat(v); });
+    await sub('MAGNITUDE',   v => {
+      pending.mag = parseFloat(v);
+      if (!isNaN(pending.freq) && !isNaN(pending.mag)) {
+        points.push({
+          freq:  pending.freq,
+          real:  isNaN(pending.real) ? 0 : pending.real,
+          imag:  isNaN(pending.imag) ? 0 : pending.imag,
+          phase: isNaN(pending.phase) ? 0 : pending.phase,
+          mag:   pending.mag
+        });
+        updateUI();
+      }
+    });
+    await sub('RCT', v => {
+      $('valRct').textContent = Number(v).toFixed(2) + ' Ω';
+      setStatus('Đã đo xong!', 'ok');
+      log('Hoàn tất! Rct = ' + v + ' Ω');
+    });
+    await sub('RS', v => {
+      $('valRs').textContent = Number(v).toFixed(2) + ' Ω';
+      log('Rs = ' + v + ' Ω');
+    });
+
+    setStatus('Đã kết nối: ' + bleDevice.name, 'ok');
+    $('btnStart').disabled = false;
+    $('btnApply').disabled = false;
+    $('btnConnect').textContent = 'Ngắt kết nối';
+    log('Kết nối thành công tới ' + bleDevice.name + '! Bấm "Gửi SETTINGS" hoặc "START Đo EIS".');
+  } catch (err) {
+    log('Lỗi kết nối: ' + err.message);
+  }
+}
+
+async function writeStr(key, val) {
+  if (!chars[key]) return;
+  await chars[key].writeValue(enc.encode(String(val)));
+}
+
+async function applySettings() {
+  try {
+    log('Đang gửi SETTINGS xuống mạch...');
+    await writeStr('STARTFREQ',  $('startFreq').value);
+    await writeStr('ENDFREQ',    $('endFreq').value);
+    await writeStr('NUMPOINTS',  $('numPoints').value);
+    await writeStr('RCALVAL',    $('rcalVal').value);
+    await writeStr('NUMCYCLES',  $('numCycles').value);
+    await writeStr('DELAYSECS',  $('delaySecs').value);
+    await writeStr('BIASVOLT',   $('biasVolt').value);
+    await writeStr('ZEROVOLT',   $('zeroVolt').value);
+    await writeStr('EXTGAIN',    $('extGain').value);
+    await writeStr('DACGAIN',    $('dacGain').value);
+    await writeStr('RCT',        $('rctEst').value);
+    await writeStr('RS',         $('rsEst').value);
+    await writeStr('FOLDERNAME', $('folderName').value);
+    await writeStr('FILENAME',   $('fileName').value);
+    log('Đã cập nhật SETTINGS thành công!');
+  } catch (err) {
+    log('Lỗi gửi SETTINGS: ' + err.message);
+  }
+}
+
+async function startSweep() {
+  try {
+    points.length = 0;
+    $('valRct').textContent = '-- Ω';
+    $('valRs').textContent = '-- Ω';
+    updateUI();
+    await applySettings();
+    setStatus('Đang đo EIS...', 'run');
+    await chars.START.writeValue(new Uint8Array([1]));
+    log('Đã gửi lệnh START! Đồ thị sẽ vẽ trực tiếp từng điểm...');
+  } catch (err) {
+    log('Lỗi bấm START: ' + err.message);
+  }
+}
+
+function drawPlot(canvas, xs, ys, xLabel, yLabel, color, showLine=true) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+  const pad = { l: 64, r: 18, t: 16, b: 38 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
+
+  let minX = xs.length ? Math.min(...xs) : 0, maxX = xs.length ? Math.max(...xs) : 1;
+  let minY = ys.length ? Math.min(...ys) : 0, maxY = ys.length ? Math.max(...ys) : 1;
+  if (minX === maxX) { minX -= 1; maxX += 1; }
+  if (minY === maxY) { minY -= 1; maxY += 1; }
+  const dx = (maxX - minX) * 0.08, dy = (maxY - minY) * 0.1;
+  minX -= dx; maxX += dx; minY -= dy; maxY += dy;
+
+  const sx = x => pad.l + ((x - minX) / (maxX - minX)) * pw;
+  const sy = y => pad.t + ph - ((y - minY) / (maxY - minY)) * ph;
+
+  // Save screen coords for hover hit-testing
+  plotMeta[canvas.id] = xs.map((x, i) => ({ x: sx(x), y: sy(ys[i]), idx: i }));
+
+  // Grid
+  ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+  ctx.fillStyle = '#94a3b8'; ctx.font = '11px Segoe UI, sans-serif';
+  for (let i = 0; i <= 5; i++) {
+    const gx = pad.l + (pw * i) / 5;
+    const gy = pad.t + (ph * i) / 5;
+    ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+
+    const xv = minX + ((maxX - minX) * i) / 5;
+    const yv = maxY - ((maxY - minY) * i) / 5;
+    ctx.textAlign = 'center';
+    ctx.fillText(fmtNum(xv), gx, pad.t + ph + 15);
+    ctx.textAlign = 'right';
+    ctx.fillText(fmtNum(yv), pad.l - 6, gy + 4);
+  }
+
+  // Axis labels
+  ctx.fillStyle = '#cbd5e1'; ctx.font = '12px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(xLabel, pad.l + pw / 2, H - 6);
+  ctx.save();
+  ctx.translate(14, pad.t + ph / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(yLabel, 0, 0);
+  ctx.restore();
+
+  if (!xs.length) return;
+
+  if (showLine) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.beginPath();
+    xs.forEach((x, i) => {
+      const px = sx(x), py = sy(ys[i]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  xs.forEach((x, i) => {
+    const px = sx(x), py = sy(ys[i]);
+    const isHl = (i === hoverIdx);
+    if (isHl) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248,250,252,0.35)';
+      ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, pad.t + ph); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(pad.l + pw, py); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = isHl ? color : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px, py, isHl ? 6 : 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isHl ? '#ffffff' : color;
+    ctx.lineWidth = isHl ? 2.2 : 1.8;
+    ctx.stroke();
+  });
+}
+
+function fmtNum(n) {
+  const a = Math.abs(n);
+  if (a >= 1e6) return (n/1e6).toFixed(2) + 'M';
+  if (a >= 1e3) return (n/1e3).toFixed(1) + 'k';
+  if (a >= 10)  return n.toFixed(1);
+  return n.toFixed(2);
+}
+
+function renderPlotsOnly() {
+  drawPlot($('cvNyquist'), points.map(p => p.real), points.map(p => p.imag), 'Z thực (Ω)', '-Z ảo (Ω)', '#38bdf8');
+  drawPlot($('cvMag'), points.map(p => Math.log10(Math.max(p.freq, 1e-3))), points.map(p => p.mag), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', '#22c55e');
+  drawPlot($('cvPhase'), points.map(p => Math.log10(Math.max(p.freq, 1e-3))), points.map(p => p.phase), 'log₁₀(Tần số [Hz])', 'Góc pha (°)', '#f59e0b');
+}
+
+function showTooltip(idx, clientX, clientY) {
+  const tt = $('tooltip');
+  if (idx < 0 || idx >= points.length) { tt.style.display = 'none'; return; }
+  const p = points[idx];
+  tt.innerHTML = `
+    <div class="tt-title">Điểm #${idx + 1} — ${p.freq.toFixed(2)} Hz</div>
+    <div class="tt-row"><span>Biên độ |Z|:</span><b>${p.mag.toFixed(2)} Ω</b></div>
+    <div class="tt-row"><span>Góc pha:</span><b>${p.phase.toFixed(2)} °</b></div>
+    <div class="tt-row"><span>Z thực:</span><b>${p.real.toFixed(2)} Ω</b></div>
+    <div class="tt-row"><span>-Z ảo:</span><b>${p.imag.toFixed(2)} Ω</b></div>`;
+  tt.style.display = 'block';
+  const tw = tt.offsetWidth, th = tt.offsetHeight;
+  let left = clientX + 14, top = clientY + 14;
+  if (left + tw > window.innerWidth - 8) left = clientX - tw - 14;
+  if (top + th > window.innerHeight - 8) top = clientY - th - 14;
+  tt.style.left = left + 'px';
+  tt.style.top = top + 'px';
+}
+
+function setHover(idx, clientX=null, clientY=null) {
+  if (hoverIdx !== idx) {
+    hoverIdx = idx;
+    renderPlotsOnly();
+    document.querySelectorAll('#tblBody tr').forEach((tr, i) => tr.classList.toggle('hl', i === hoverIdx));
+  }
+  if (clientX !== null && idx >= 0) showTooltip(idx, clientX, clientY);
+  else if (idx < 0) $('tooltip').style.display = 'none';
+}
+
+['cvNyquist', 'cvMag', 'cvPhase'].forEach(id => {
+  const cv = $(id);
+  const handleMove = (clientX, clientY) => {
+    const pts = plotMeta[id] || [];
+    if (!pts.length) return;
+    const rect = cv.getBoundingClientRect();
+    const mx = clientX - rect.left, my = clientY - rect.top;
+    let best = -1, bestDist = 28 * 28;
+    for (const pt of pts) {
+      const d = (pt.x - mx) ** 2 + (pt.y - my) ** 2;
+      if (d < bestDist) { bestDist = d; best = pt.idx; }
+    }
+    setHover(best, clientX, clientY);
+  };
+  cv.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+  cv.addEventListener('mouseleave', () => setHover(-1));
+  cv.addEventListener('touchstart', e => {
+    if (e.touches.length) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+  cv.addEventListener('touchmove', e => {
+    if (e.touches.length) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+  }, { passive: true });
+});
+
+function updateUI() {
+  $('valCount').textContent = points.length;
+  $('btnCSV').disabled = points.length === 0;
+  $('btnPNG').disabled = points.length === 0;
+  renderPlotsOnly();
+
+  $('tblBody').innerHTML = points.map((p, i) =>
+    `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.freq.toFixed(2)}</td><td>${p.mag.toFixed(2)}</td><td>${p.phase.toFixed(2)}</td><td>${p.real.toFixed(2)}</td><td>${p.imag.toFixed(2)}</td></tr>`
+  ).join('');
+}
+
+$('btnConnect').onclick = () => {
+  if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
+  else connectBLE();
+};
+$('btnApply').onclick = applySettings;
+$('btnStart').onclick = startSweep;
+$('btnClear').onclick = () => { points.length = 0; updateUI(); };
+
+$('btnCSV').onclick = () => {
+  const rows = ['Index,Freq_Hz,Magnitude_Ohm,Phase_Deg,Zreal_Ohm,NegZimag_Ohm'];
+  points.forEach((p, i) => rows.push(`${i+1},${p.freq},${p.mag},${p.phase},${p.real},${p.imag}`));
+  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = ($('fileName').value || 'HELPStat_EIS') + (String($('fileName').value).endsWith('.csv') ? '' : '.csv');
+  a.click();
+};
+
+$('btnPNG').onclick = () => {
+  const c1 = $('cvNyquist'), c2 = $('cvMag'), c3 = $('cvPhase');
+  const out = document.createElement('canvas');
+  out.width = c1.width; out.height = c1.height + Math.max(c2.height, c3.height) + 20;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(c1, 0, 0);
+  ctx.drawImage(c2, 0, c1.height + 16, out.width / 2 - 6, c2.height);
+  ctx.drawImage(c3, out.width / 2 + 6, c1.height + 16, out.width / 2 - 6, c3.height);
+  const a = document.createElement('a');
+  a.href = out.toDataURL('image/png');
+  a.download = 'HELPStat_EIS_Plots.png';
+  a.click();
+};
+
+window.addEventListener('resize', updateUI);
+updateUI();
+</script>
+</body>
+</html>
