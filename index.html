@@ -314,20 +314,22 @@ async function connectBLE() {
       });
     };
 
-    await sub('CURRENTFREQ', v => { pending = { freq: parseFloat(v) }; });
-    await sub('REAL',        v => { pending.real = parseFloat(v); });
-    await sub('IMAG',        v => { pending.imag = parseFloat(v); });
-    await sub('PHASE',       v => { pending.phase = parseFloat(v); });
-    await sub('MAGNITUDE',   v => {
-      pending.mag = parseFloat(v);
-      if (!isNaN(pending.freq) && !isNaN(pending.mag)) {
-        points.push({
-          freq:  pending.freq,
-          real:  isNaN(pending.real) ? 0 : pending.real,
-          imag:  isNaN(pending.imag) ? 0 : pending.imag,
-          phase: isNaN(pending.phase) ? 0 : pending.phase,
-          mag:   pending.mag
-        });
+    await sub('CURRENTFREQ', v => {
+      const f = parseFloat(v);
+      if (!isNaN(f)) pending.freq = f;
+    });
+    await sub('REAL',  v => { const x = parseFloat(v); if (!isNaN(x)) pending.real  = x; });
+    await sub('IMAG',  v => { const x = parseFloat(v); if (!isNaN(x)) pending.imag  = x; });
+    await sub('PHASE', v => { const x = parseFloat(v); if (!isNaN(x)) pending.phase = x; });
+    await sub('MAGNITUDE', v => {
+      const mag = parseFloat(v);
+      if (!isNaN(pending.freq) && !isNaN(mag)) {
+        const ph = isNaN(pending.phase) ? 0 : pending.phase;
+        const rad = ph * Math.PI / 180;
+        const real = (typeof pending.real === 'number' && !isNaN(pending.real)) ? pending.real : (mag * Math.cos(rad));
+        const imag = (typeof pending.imag === 'number' && !isNaN(pending.imag)) ? pending.imag : (-mag * Math.sin(rad));
+        points.push({ freq: pending.freq, real, imag, phase: ph, mag });
+        pending = {};
         updateUI();
       }
     });
