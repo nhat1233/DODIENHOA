@@ -90,6 +90,11 @@
   tr.hl { background: rgba(56,189,248,0.22) !important; color: #fff; }
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: rgba(56,189,248,0.14); }
+  .btn-del-pt {
+    background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);
+    border-radius: 5px; padding: 2px 7px; font-size: 0.75rem; cursor: pointer;
+  }
+  .btn-del-pt:hover { background: #ef4444; color: #fff; }
   #tooltip {
     position: fixed; pointer-events: none; z-index: 9999; display: none;
     background: rgba(15, 23, 42, 0.95); border: 1px solid var(--accent);
@@ -111,7 +116,10 @@
     <span id="statusBadge" class="badge">Chưa kết nối</span>
     <button id="btnConnect" class="btn-primary">Kết nối Bluetooth</button>
     <button id="btnStart" class="btn-start" disabled>BẮT ĐẦU ĐO</button>
+    <button id="btnStop" class="btn-danger" disabled>DỪNG ĐO</button>
     <button id="btnSaveSD" class="btn-primary" style="background:var(--amber);color:#451a03;" disabled>Lưu thẻ nhớ SD</button>
+    <button id="btnHold" class="btn-sec" disabled>Giữ mẫu so sánh</button>
+    <button id="btnTheme" class="btn-sec">Nền trắng báo cáo</button>
     <button id="btnClear" class="btn-sec">Xóa đồ thị</button>
     <button id="btnCSV" class="btn-sec" disabled>Tải file CSV</button>
     <button id="btnPNG" class="btn-sec" disabled>Lưu ảnh PNG</button>
@@ -217,11 +225,14 @@
     </div>
 
     <div class="card">
-      <h2>Bảng dữ liệu đo</h2>
+      <h2>
+        <span>Bảng dữ liệu đo</span>
+        <button id="btnUndo" class="btn-sec" style="padding:4px 10px;font-size:0.78rem;" disabled>Hoàn tác xóa điểm</button>
+      </h2>
       <div class="tbl-wrap">
         <table>
           <thead>
-            <tr><th>STT</th><th>Tần số (Hz)</th><th>Biên độ |Z| (Ω)</th><th>Góc pha (°)</th><th>Z thực (Ω)</th><th>-Z ảo (Ω)</th></tr>
+            <tr><th>STT</th><th>Tần số (Hz)</th><th>Biên độ |Z| (Ω)</th><th>Góc pha (°)</th><th>Z thực (Ω)</th><th>-Z ảo (Ω)</th><th>Xóa</th></tr>
           </thead>
           <tbody id="tblBody"></tbody>
         </table>
@@ -259,10 +270,22 @@ const UUID = {
 let bleDevice = null, bleService = null;
 const chars = {};
 const points = [];
+const deletedStack = []; // Lưu các điểm vừa xóa để Hoàn tác (Undo)
+const savedSeries = []; // Các mẫu giữ lại để vẽ chồng so sánh trực tiếp trên Web
+let lightReportMode = false;
+let isMeasuring = false;
 let pending = {};
 let hoverIdx = -1;
 const plotMeta = {};
 const enc = new TextEncoder(), dec = new TextDecoder();
+
+const SERIES_STYLES = [
+  { colorDark: '#ef4444', colorLight: '#e11d48', dash: [] },
+  { colorDark: '#38bdf8', colorLight: '#2563eb', dash: [8, 5] },
+  { colorDark: '#f59e0b', colorLight: '#111827', dash: [10, 4, 2, 4] },
+  { colorDark: '#22c55e', colorLight: '#059669', dash: [4, 4] },
+  { colorDark: '#c084fc', colorLight: '#7c3aed', dash: [12, 4] }
+];
 
 const $ = id => document.getElementById(id);
 function log(msg) {
@@ -289,8 +312,10 @@ async function connectBLE() {
       optionalServices: [UUID.SERVICE]
     });
     bleDevice.addEventListener('gattserverdisconnected', () => {
+      isMeasuring = false;
       setStatus('Đã ngắt kết nối');
       $('btnStart').disabled = true;
+      $('btnStop').disabled = true;
       $('btnApply').disabled = true;
       $('btnSaveSD').disabled = true;
       $('btnConnect').textContent = 'Kết nối Bluetooth';
@@ -315,13 +340,15 @@ async function connectBLE() {
     };
 
     await sub('CURRENTFREQ', v => {
+      if (!isMeasuring) return;
       const f = parseFloat(v);
       if (!isNaN(f)) pending.freq = f;
     });
-    await sub('REAL',  v => { const x = parseFloat(v); if (!isNaN(x)) pending.real  = x; });
-    await sub('IMAG',  v => { const x = parseFloat(v); if (!isNaN(x)) pending.imag  = x; });
-    await sub('PHASE', v => { const x = parseFloat(v); if (!isNaN(x)) pending.phase = x; });
+    await sub('REAL',  v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.real  = x; });
+    await sub('IMAG',  v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.imag  = x; });
+    await sub('PHASE', v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.phase = x; });
     await sub('MAGNITUDE', v => {
+      if (!isMeasuring) return;
       const mag = parseFloat(v);
       if (!isNaN(pending.freq) && !isNaN(mag)) {
         const ph = isNaN(pending.phase) ? 0 : pending.phase;
@@ -334,6 +361,9 @@ async function connectBLE() {
       }
     });
     await sub('RCT', v => {
+      if (!isMeasuring) return;
+      isMeasuring = false;
+      $('btnStop').disabled = true;
       $('valRct').textContent = Number(v).toFixed(2) + ' Ω';
       setStatus('Đã đo xong!', 'ok');
       log('Hoàn tất! Rct = ' + v + ' Ω');
@@ -403,22 +433,66 @@ async function saveToSD() {
   }
 }
 
+async function stopSweep() {
+  isMeasuring = false;
+  pending = {};
+  $('btnStop').disabled = true;
+  setStatus('Đã dừng đo', '');
+  try {
+    if (bleDevice && bleDevice.gatt.connected && chars.START) {
+      await chars.START.writeValue(new Uint8Array([3]));
+    }
+    log('Đã DỪNG lượt đo hiện tại (ngắt nhận điểm cũ).');
+  } catch (err) {
+    log('Lỗi gửi lệnh DỪNG: ' + err.message);
+  }
+}
+
 async function startSweep() {
   try {
+    if (isMeasuring) {
+      await stopSweep();
+      await new Promise(r => setTimeout(r, 300));
+    }
     points.length = 0;
+    deletedStack.length = 0;
+    pending = {};
     $('valRct').textContent = '-- Ω';
     $('valRs').textContent = '-- Ω';
     updateUI();
     await applySettings();
+    isMeasuring = true;
+    $('btnStop').disabled = false;
     setStatus('Đang đo EIS...', 'run');
     await chars.START.writeValue(new Uint8Array([1]));
     log('Đã gửi lệnh START! Đồ thị sẽ vẽ trực tiếp từng điểm...');
   } catch (err) {
+    isMeasuring = false;
+    $('btnStop').disabled = true;
     log('Lỗi bấm START: ' + err.message);
   }
 }
 
-function drawPlot(canvas, xs, ys, xLabel, yLabel, color, showLine=true) {
+function drawSmoothPath(ctx, pts) {
+  if (pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  if (pts.length === 2) { ctx.lineTo(pts[1].x, pts[1].y); ctx.stroke(); return; }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i > 0 ? i - 1 : i];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+  }
+  ctx.stroke();
+}
+
+function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   canvas.width = rect.width * dpr;
@@ -426,81 +500,136 @@ function drawPlot(canvas, xs, ys, xLabel, yLabel, color, showLine=true) {
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
   const W = rect.width, H = rect.height;
-  const pad = { l: 64, r: 18, t: 16, b: 38 };
+  const pad = { l: 64, r: 20, t: 18, b: 40 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
 
-  ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
+  const bg = lightReportMode ? '#ffffff' : '#0b1220';
+  const gridCol = lightReportMode ? '#e2e8f0' : '#1e293b';
+  const borderCol = lightReportMode ? '#0f172a' : '#334155';
+  const tickCol = lightReportMode ? '#0f172a' : '#94a3b8';
+  const labelCol = lightReportMode ? '#0f172a' : '#cbd5e1';
 
-  let minX = xs.length ? Math.min(...xs) : 0, maxX = xs.length ? Math.max(...xs) : 1;
-  let minY = ys.length ? Math.min(...ys) : 0, maxY = ys.length ? Math.max(...ys) : 1;
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  const allX = [], allY = [];
+  seriesList.forEach(s => { s.xs.forEach(v => allX.push(v)); s.ys.forEach(v => allY.push(v)); });
+
+  let minX = allX.length ? Math.min(...allX) : 0, maxX = allX.length ? Math.max(...allX) : 1;
+  let minY = allY.length ? Math.min(...allY) : 0, maxY = allY.length ? Math.max(...allY) : 1;
+  if (isNyquist && allX.length) {
+    if (minX > 0) minX = 0;
+    if (minY > 0) minY = 0;
+  }
   if (minX === maxX) { minX -= 1; maxX += 1; }
   if (minY === maxY) { minY -= 1; maxY += 1; }
   const dx = (maxX - minX) * 0.08, dy = (maxY - minY) * 0.1;
-  minX -= dx; maxX += dx; minY -= dy; maxY += dy;
+  if (!(isNyquist && minX === 0)) minX -= dx;
+  maxX += dx;
+  if (!(isNyquist && minY === 0)) minY -= dy;
+  maxY += dy;
 
   const sx = x => pad.l + ((x - minX) / (maxX - minX)) * pw;
   const sy = y => pad.t + ph - ((y - minY) / (maxY - minY)) * ph;
 
-  // Save screen coords for hover hit-testing
-  plotMeta[canvas.id] = xs.map((x, i) => ({ x: sx(x), y: sy(ys[i]), idx: i }));
-
-  // Grid
-  ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
-  ctx.fillStyle = '#94a3b8'; ctx.font = '11px Segoe UI, sans-serif';
+  // Grid & frame
+  ctx.strokeStyle = gridCol; ctx.lineWidth = 1;
+  ctx.fillStyle = tickCol; ctx.font = (lightReportMode ? '12px "Times New Roman", serif' : '11px Segoe UI, sans-serif');
   for (let i = 0; i <= 5; i++) {
     const gx = pad.l + (pw * i) / 5;
     const gy = pad.t + (ph * i) / 5;
     ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
 
+    if (lightReportMode) {
+      ctx.strokeStyle = borderCol;
+      ctx.beginPath(); ctx.moveTo(gx, pad.t + ph); ctx.lineTo(gx, pad.t + ph - 5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + 5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + 5, gy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l + pw, gy); ctx.lineTo(pad.l + pw - 5, gy); ctx.stroke();
+      ctx.strokeStyle = gridCol;
+    }
+
     const xv = minX + ((maxX - minX) * i) / 5;
     const yv = maxY - ((maxY - minY) * i) / 5;
     ctx.textAlign = 'center';
-    ctx.fillText(fmtNum(xv), gx, pad.t + ph + 15);
+    ctx.fillText(fmtNum(xv), gx, pad.t + ph + 16);
     ctx.textAlign = 'right';
     ctx.fillText(fmtNum(yv), pad.l - 6, gy + 4);
   }
 
+  ctx.strokeStyle = borderCol; ctx.lineWidth = lightReportMode ? 1.4 : 1;
+  ctx.strokeRect(pad.l, pad.t, pw, ph);
+
   // Axis labels
-  ctx.fillStyle = '#cbd5e1'; ctx.font = '12px Segoe UI, sans-serif';
+  ctx.fillStyle = labelCol;
+  ctx.font = (lightReportMode ? 'bold 13px "Times New Roman", serif' : '12px Segoe UI, sans-serif');
   ctx.textAlign = 'center';
-  ctx.fillText(xLabel, pad.l + pw / 2, H - 6);
+  ctx.fillText(xLabel, pad.l + pw / 2, H - 7);
   ctx.save();
-  ctx.translate(14, pad.t + ph / 2);
+  ctx.translate(15, pad.t + ph / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.fillText(yLabel, 0, 0);
   ctx.restore();
 
-  if (!xs.length) return;
+  plotMeta[canvas.id] = [];
 
-  if (showLine) {
-    ctx.strokeStyle = color; ctx.lineWidth = 2;
-    ctx.beginPath();
-    xs.forEach((x, i) => {
-      const px = sx(x), py = sy(ys[i]);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-  }
-  xs.forEach((x, i) => {
-    const px = sx(x), py = sy(ys[i]);
-    const isHl = (i === hoverIdx);
-    if (isHl) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(248,250,252,0.35)';
-      ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, pad.t + ph); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(pad.l + pw, py); ctx.stroke();
-      ctx.restore();
+  // Draw each series (saved + live)
+  seriesList.forEach(s => {
+    if (!s.xs.length) return;
+    const screenPts = s.xs.map((x, i) => ({ x: sx(x), y: sy(s.ys[i]), idx: i }));
+    if (s.isLive) plotMeta[canvas.id] = screenPts;
+
+    ctx.save();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash(s.dash || []);
+    drawSmoothPath(ctx, screenPts);
+    ctx.restore();
+
+    if (!lightReportMode || s.isLive) {
+      screenPts.forEach((pt, i) => {
+        const isHl = s.isLive && (i === hoverIdx);
+        if (isHl) {
+          ctx.save();
+          ctx.strokeStyle = lightReportMode ? 'rgba(15,23,42,0.35)' : 'rgba(248,250,252,0.35)';
+          ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(pt.x, pad.t); ctx.lineTo(pt.x, pad.t + ph); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(pad.l, pt.y); ctx.lineTo(pad.l + pw, pt.y); ctx.stroke();
+          ctx.restore();
+        }
+        if (!lightReportMode || isHl) {
+          ctx.fillStyle = isHl ? s.color : '#ffffff';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isHl ? 6 : 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = isHl ? (lightReportMode ? '#0f172a' : '#ffffff') : s.color;
+          ctx.lineWidth = isHl ? 2.2 : 1.6;
+          ctx.stroke();
+        }
+      });
     }
-    ctx.fillStyle = isHl ? color : '#ffffff';
-    ctx.beginPath();
-    ctx.arc(px, py, isHl ? 6 : 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = isHl ? '#ffffff' : color;
-    ctx.lineWidth = isHl ? 2.2 : 1.8;
-    ctx.stroke();
   });
+
+  // Legend when >= 1 saved series
+  const activeLegends = seriesList.filter(s => s.xs.length > 0 && s.label);
+  if (activeLegends.length > 1 || (activeLegends.length === 1 && savedSeries.length > 0)) {
+    const lx = pad.l + 12, ly = pad.t + 10;
+    const lh = activeLegends.length * 18 + 10;
+    ctx.fillStyle = lightReportMode ? 'rgba(255,255,255,0.9)' : 'rgba(15,23,42,0.85)';
+    ctx.strokeStyle = borderCol; ctx.lineWidth = 1;
+    ctx.fillRect(lx, ly, 132, lh);
+    ctx.strokeRect(lx, ly, 132, lh);
+    ctx.font = (lightReportMode ? '12px "Times New Roman", serif' : '11px Segoe UI, sans-serif');
+    activeLegends.forEach((s, idx) => {
+      const y = ly + 14 + idx * 18;
+      ctx.save();
+      ctx.strokeStyle = s.color; ctx.lineWidth = 2.2; ctx.setLineDash(s.dash || []);
+      ctx.beginPath(); ctx.moveTo(lx + 8, y - 3); ctx.lineTo(lx + 34, y - 3); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = labelCol; ctx.textAlign = 'left';
+      ctx.fillText(s.label, lx + 40, y);
+    });
+  }
 }
 
 function fmtNum(n) {
@@ -511,10 +640,35 @@ function fmtNum(n) {
   return n.toFixed(2);
 }
 
+function buildSeries(extractX, extractY, liveColorDark, liveColorLight) {
+  const list = savedSeries.map((s, idx) => {
+    const st = SERIES_STYLES[idx % SERIES_STYLES.length];
+    return {
+      label: s.name,
+      xs: s.pts.map(extractX),
+      ys: s.pts.map(extractY),
+      color: lightReportMode ? st.colorLight : st.colorDark,
+      dash: st.dash,
+      isLive: false
+    };
+  });
+  const liveStyle = SERIES_STYLES[savedSeries.length % SERIES_STYLES.length];
+  list.push({
+    label: savedSeries.length ? ('Mẫu ' + (savedSeries.length + 1) + ' (hiện tại)') : 'Đang đo',
+    xs: points.map(extractX),
+    ys: points.map(extractY),
+    color: savedSeries.length ? (lightReportMode ? liveStyle.colorLight : liveStyle.colorDark)
+                              : (lightReportMode ? liveColorLight : liveColorDark),
+    dash: savedSeries.length ? liveStyle.dash : [],
+    isLive: true
+  });
+  return list;
+}
+
 function renderPlotsOnly() {
-  drawPlot($('cvNyquist'), points.map(p => p.real), points.map(p => p.imag), 'Z thực (Ω)', '-Z ảo (Ω)', '#38bdf8');
-  drawPlot($('cvMag'), points.map(p => Math.log10(Math.max(p.freq, 1e-3))), points.map(p => p.mag), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', '#22c55e');
-  drawPlot($('cvPhase'), points.map(p => Math.log10(Math.max(p.freq, 1e-3))), points.map(p => p.phase), 'log₁₀(Tần số [Hz])', 'Góc pha (°)', '#f59e0b');
+  drawPlot($('cvNyquist'), buildSeries(p => p.real, p => p.imag, '#38bdf8', '#e11d48'), 'Z thực (Ω)', '-Z ảo (Ω)', true);
+  drawPlot($('cvMag'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.mag, '#22c55e', '#2563eb'), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', false);
+  drawPlot($('cvPhase'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.phase, '#f59e0b', '#d97706'), 'log₁₀(Tần số [Hz])', 'Góc pha (°)', false);
 }
 
 function showTooltip(idx, clientX, clientY) {
@@ -562,6 +716,9 @@ function setHover(idx, clientX=null, clientY=null) {
   };
   cv.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
   cv.addEventListener('mouseleave', () => setHover(-1));
+  cv.addEventListener('dblclick', () => {
+    if (hoverIdx >= 0 && hoverIdx < points.length) deletePoint(hoverIdx);
+  });
   cv.addEventListener('touchstart', e => {
     if (e.touches.length) handleMove(e.touches[0].clientX, e.touches[0].clientY);
   }, { passive: true });
@@ -570,15 +727,35 @@ function setHover(idx, clientX=null, clientY=null) {
   }, { passive: true });
 });
 
+function deletePoint(idx) {
+  if (idx < 0 || idx >= points.length) return;
+  const [removed] = points.splice(idx, 1);
+  deletedStack.push({ idx, pt: removed });
+  hoverIdx = -1;
+  $('tooltip').style.display = 'none';
+  log(`Đã xóa điểm #${idx + 1} (${removed.freq.toFixed(2)} Hz).`);
+  updateUI();
+}
+
+function undoDelete() {
+  if (!deletedStack.length) return;
+  const last = deletedStack.pop();
+  points.splice(Math.min(last.idx, points.length), 0, last.pt);
+  log(`Đã khôi phục điểm (${last.pt.freq.toFixed(2)} Hz).`);
+  updateUI();
+}
+
 function updateUI() {
   $('valCount').textContent = points.length;
   $('btnCSV').disabled = points.length === 0;
-  $('btnPNG').disabled = points.length === 0;
+  $('btnPNG').disabled = (points.length === 0 && savedSeries.length === 0);
+  $('btnHold').disabled = points.length === 0;
+  $('btnUndo').disabled = deletedStack.length === 0;
   $('btnSaveSD').disabled = !(points.length > 0 && bleDevice && bleDevice.gatt.connected);
   renderPlotsOnly();
 
   $('tblBody').innerHTML = points.map((p, i) =>
-    `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.freq.toFixed(2)}</td><td>${p.mag.toFixed(2)}</td><td>${p.phase.toFixed(2)}</td><td>${p.real.toFixed(2)}</td><td>${p.imag.toFixed(2)}</td></tr>`
+    `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.freq.toFixed(2)}</td><td>${p.mag.toFixed(2)}</td><td>${p.phase.toFixed(2)}</td><td>${p.real.toFixed(2)}</td><td>${p.imag.toFixed(2)}</td><td><button class="btn-del-pt" title="Xóa điểm này" onclick="event.stopPropagation();deletePoint(${i})">✕</button></td></tr>`
   ).join('');
 }
 
@@ -588,8 +765,29 @@ $('btnConnect').onclick = () => {
 };
 $('btnApply').onclick = applySettings;
 $('btnStart').onclick = startSweep;
+$('btnStop').onclick = stopSweep;
 $('btnSaveSD').onclick = saveToSD;
-$('btnClear').onclick = () => { points.length = 0; updateUI(); };
+$('btnHold').onclick = () => {
+  if (!points.length) return;
+  const defName = 'Mẫu ' + (savedSeries.length + 1);
+  const name = prompt('Đặt tên cho đường mẫu này để giữ lại so sánh:', defName);
+  if (name === null) return;
+  savedSeries.push({ name: name.trim() || defName, pts: points.map(p => ({ ...p })) });
+  log(`Đã giữ lại "${name.trim() || defName}" (${points.length} điểm) để so sánh chồng đồ thị.`);
+  updateUI();
+};
+$('btnTheme').onclick = () => {
+  lightReportMode = !lightReportMode;
+  $('btnTheme').textContent = lightReportMode ? 'Nền tối mặc định' : 'Nền trắng báo cáo';
+  renderPlotsOnly();
+};
+$('btnUndo').onclick = undoDelete;
+$('btnClear').onclick = () => {
+  points.length = 0;
+  deletedStack.length = 0;
+  savedSeries.length = 0;
+  updateUI();
+};
 
 $('btnCSV').onclick = () => {
   const rows = ['Index,Freq_Hz,Magnitude_Ohm,Phase_Deg,Zreal_Ohm,NegZimag_Ohm'];
@@ -606,7 +804,7 @@ $('btnPNG').onclick = () => {
   const out = document.createElement('canvas');
   out.width = c1.width; out.height = c1.height + Math.max(c2.height, c3.height) + 20;
   const ctx = out.getContext('2d');
-  ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.fillStyle = lightReportMode ? '#ffffff' : '#0f172a'; ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(c1, 0, 0);
   ctx.drawImage(c2, 0, c1.height + 16, out.width / 2 - 6, c2.height);
   ctx.drawImage(c3, out.width / 2 + 6, c1.height + 16, out.width / 2 - 6, c3.height);
