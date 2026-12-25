@@ -73,10 +73,10 @@
   .charts-bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
   @media (max-width: 760px) { .charts-bottom { grid-template-columns: 1fr; } }
   canvas {
-    width: 100%; height: 290px; background: #0b1220;
+    width: 100%; height: 370px; background: #0b1220;
     border-radius: 8px; border: 1px solid var(--border); display: block;
   }
-  .charts-bottom canvas { height: 235px; }
+  .charts-bottom canvas { height: 240px; }
   .tbl-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
   th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #263348; }
@@ -133,7 +133,7 @@
     <div class="grid2">
       <div class="field">
         <label>Tần số bắt đầu (Hz)</label>
-        <input id="startFreq" type="number" value="100000" step="any">
+        <input id="startFreq" type="number" value="70000" step="any">
       </div>
       <div class="field">
         <label>Tần số kết thúc (Hz)</label>
@@ -145,7 +145,7 @@
       </div>
       <div class="field">
         <label>Điện trở chuẩn Rcal (Ω)</label>
-        <input id="rcalVal" type="number" value="10000" step="any">
+        <input id="rcalVal" type="number" value="12200" step="any">
       </div>
       <div class="field">
         <label>Số chu kỳ lặp</label>
@@ -209,7 +209,12 @@
     </div>
 
     <div class="card charts-top">
-      <h2>Đồ thị Nyquist</h2>
+      <h2>
+        <span>Đồ thị Nyquist</span>
+        <span style="display:flex;gap:6px;align-items:center;">
+          <button id="btnSmoothNyq" class="btn-sec" style="padding:4px 10px;font-size:0.78rem;">Chế độ mượt (Bỏ nút thắt): BẬT</button>
+        </span>
+      </h2>
       <canvas id="cvNyquist"></canvas>
     </div>
 
@@ -273,6 +278,7 @@ const points = [];
 const deletedStack = []; // Lưu các điểm vừa xóa để Hoàn tác (Undo)
 const savedSeries = []; // Các mẫu giữ lại để vẽ chồng so sánh trực tiếp trên Web
 let lightReportMode = false;
+let smoothNyquistMode = true;
 let isMeasuring = false;
 let pending = {};
 let hoverIdx = -1;
@@ -579,11 +585,31 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
     const screenPts = s.xs.map((x, i) => ({ x: sx(x), y: sy(s.ys[i]), idx: i }));
     if (s.isLive) plotMeta[canvas.id] = screenPts;
 
+    // Nếu là Nyquist ở chế độ mượt: gộp/làm mượt các điểm tần số cao bị rung ngược để không tạo nút thắt rối
+    let linePts = screenPts;
+    if (isNyquist && smoothNyquistMode && screenPts.length >= 4) {
+      // Sắp xếp theo Z thực tăng dần (từ trái sang phải) và trung bình trượt nhẹ 3 điểm cho đường cong sạch đẹp
+      const sorted = [...s.xs.map((x, i) => ({ x, y: s.ys[i] }))].sort((a, b) => a.x - b.x);
+      const dedup = [];
+      const xRange = Math.max(maxX - minX, 1e-6);
+      for (const p of sorted) {
+        if (dedup.length && Math.abs(p.x - dedup[dedup.length - 1].x) < xRange * 0.025) {
+          const prev = dedup[dedup.length - 1];
+          prev.x = (prev.x * prev.n + p.x) / (prev.n + 1);
+          prev.y = (prev.y * prev.n + p.y) / (prev.n + 1);
+          prev.n++;
+        } else {
+          dedup.push({ x: p.x, y: p.y, n: 1 });
+        }
+      }
+      linePts = dedup.map(p => ({ x: sx(p.x), y: sy(p.y) }));
+    }
+
     ctx.save();
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.4;
     ctx.setLineDash(s.dash || []);
-    drawSmoothPath(ctx, screenPts);
+    drawSmoothPath(ctx, linePts);
     ctx.restore();
 
     if (!lightReportMode || s.isLive) {
@@ -600,10 +626,10 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
         if (!lightReportMode || isHl) {
           ctx.fillStyle = isHl ? s.color : '#ffffff';
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, isHl ? 6 : 3.2, 0, Math.PI * 2);
+          ctx.arc(pt.x, pt.y, isHl ? 6 : (isNyquist && smoothNyquistMode ? 2.4 : 3.2), 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = isHl ? (lightReportMode ? '#0f172a' : '#ffffff') : s.color;
-          ctx.lineWidth = isHl ? 2.2 : 1.6;
+          ctx.lineWidth = isHl ? 2.2 : 1.5;
           ctx.stroke();
         }
       });
@@ -779,6 +805,11 @@ $('btnHold').onclick = () => {
 $('btnTheme').onclick = () => {
   lightReportMode = !lightReportMode;
   $('btnTheme').textContent = lightReportMode ? 'Nền tối mặc định' : 'Nền trắng báo cáo';
+  renderPlotsOnly();
+};
+$('btnSmoothNyq').onclick = () => {
+  smoothNyquistMode = !smoothNyquistMode;
+  $('btnSmoothNyq').textContent = smoothNyquistMode ? 'Chế độ mượt (Bỏ nút thắt): BẬT' : 'Chế độ mượt (Bỏ nút thắt): TẮT';
   renderPlotsOnly();
 };
 $('btnUndo').onclick = undoDelete;
