@@ -95,6 +95,11 @@
     border-radius: 5px; padding: 2px 7px; font-size: 0.75rem; cursor: pointer;
   }
   .btn-del-pt:hover { background: #ef4444; color: #fff; }
+  .tabs { display: flex; gap: 6px; background: #0f172a; padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+  .tab-btn { background: transparent; color: var(--muted); padding: 7px 14px; border-radius: 7px; font-weight: 700; font-size: 0.85rem; }
+  .tab-btn.active { background: var(--accent); color: #082f49; }
+  .hidden { display: none !important; }
+  #cvPlotCanvas { height: 430px; }
   #tooltip {
     position: fixed; pointer-events: none; z-index: 9999; display: none;
     background: rgba(15, 23, 42, 0.95); border: 1px solid var(--accent);
@@ -109,8 +114,12 @@
 <body>
 <header>
   <div class="brand">
-    <h1>Hệ Thống Đo Phổ Trở Kháng Điện Hóa</h1>
+    <h1>Hệ Thống Đo Điện Hóa Đa Chế Độ (EIS &amp; CV)</h1>
     <small>Thiết bị cầm tay ESP32 &amp; AD5941 — Giao tiếp Bluetooth BLE</small>
+  </div>
+  <div class="tabs">
+    <button id="tabEIS" class="tab-btn active" onclick="switchMode('EIS')">Đo EIS</button>
+    <button id="tabCV" class="tab-btn" onclick="switchMode('CV')">Đo CV</button>
   </div>
   <div class="actions">
     <span id="statusBadge" class="badge">Chưa kết nối</span>
@@ -129,8 +138,8 @@
 <main>
   <!-- Sidebar SETTINGS -->
   <section class="card">
-    <h2>Thông số cài đặt đo</h2>
-    <div class="grid2">
+    <h2 id="sidebarTitle">Thông số cài đặt đo EIS</h2>
+    <div id="eisSettingsGrid" class="grid2">
       <div class="field">
         <label>Tần số bắt đầu (Hz)</label>
         <input id="startFreq" type="number" value="70000" step="any">
@@ -194,6 +203,54 @@
         <input id="fileName" type="text" value="eis_web.csv">
       </div>
     </div>
+
+    <div id="cvSettingsGrid" class="grid2 hidden">
+      <div class="field">
+        <label>Thế bắt đầu (mV)</label>
+        <input id="cvStart" type="number" value="-500" step="any">
+      </div>
+      <div class="field">
+        <label>Đỉnh thế 1 (mV)</label>
+        <input id="cvV1" type="number" value="500" step="any">
+      </div>
+      <div class="field">
+        <label>Đỉnh thế 2 (mV)</label>
+        <input id="cvV2" type="number" value="-500" step="any">
+      </div>
+      <div class="field">
+        <label>Bước thế (mV)</label>
+        <input id="cvStep" type="number" value="10" min="2" step="any">
+      </div>
+      <div class="field">
+        <label>Tốc độ quét (mV/s)</label>
+        <input id="cvRate" type="number" value="50" min="5" step="any">
+      </div>
+      <div class="field">
+        <label>Số chu kỳ</label>
+        <input id="cvCycles" type="number" value="2" min="1" max="5">
+      </div>
+      <div class="field" style="grid-column: span 2;">
+        <label>Thang dòng LPTIA (RTIA)</label>
+        <select id="cvRtia">
+          <option value="200">200 Ω (Dòng rất lớn, ±3 mA)</option>
+          <option value="1000">1 kΩ (Dòng lớn, ±600 µA)</option>
+          <option value="4000">4 kΩ (Dòng vừa, ±150 µA)</option>
+          <option value="10000" selected>10 kΩ (Chuẩn, ±60 µA)</option>
+          <option value="20000">20 kΩ (Nhạy, ±30 µA)</option>
+          <option value="40000">40 kΩ (Rất nhạy, ±15 µA)</option>
+          <option value="100000">100 kΩ (Siêu nhạy, ±6 µA)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Thư mục thẻ SD</label>
+        <input id="cvFolder" type="text" value="doanks">
+      </div>
+      <div class="field">
+        <label>Tên file CV thẻ SD</label>
+        <input id="cvFile" type="text" value="cv_web.csv">
+      </div>
+    </div>
+
     <div style="margin-top:10px; display:flex; gap:8px;">
       <button id="btnApply" class="btn-primary" style="flex:1;" disabled>Gửi cài đặt xuống mạch</button>
     </div>
@@ -201,7 +258,7 @@
   </section>
 
   <!-- Main Plots & Data -->
-  <section>
+  <section id="eisMainArea">
     <div class="stats">
       <div class="stat"><div class="lbl">Điện trở truyền điện tích Rct</div><div class="val" id="valRct">-- Ω</div></div>
       <div class="stat"><div class="lbl">Điện trở dung dịch Rs</div><div class="val" id="valRs">-- Ω</div></div>
@@ -244,6 +301,34 @@
       </div>
     </div>
   </section>
+
+  <section id="cvMainArea" class="hidden">
+    <div class="stats">
+      <div class="stat"><div class="lbl">Dòng đỉnh dương (Ipa)</div><div class="val" id="valIpa">-- µA</div></div>
+      <div class="stat"><div class="lbl">Dòng đỉnh âm (Ipc)</div><div class="val" id="valIpc">-- µA</div></div>
+      <div class="stat"><div class="lbl">Số điểm đo CV</div><div class="val" id="valCvCount">0</div></div>
+    </div>
+
+    <div class="card charts-top">
+      <h2>Đồ thị Quét Thế Vòng (CV — Dòng điện I theo Điện thế E)</h2>
+      <canvas id="cvPlotCanvas"></canvas>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>Bảng dữ liệu đo CV</span>
+        <button id="btnCvUndo" class="btn-sec" style="padding:4px 10px;font-size:0.78rem;" disabled>Hoàn tác xóa điểm</button>
+      </h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th>STT</th><th>Chu kỳ</th><th>Điện thế E (mV)</th><th>Dòng điện I (µA)</th><th>Xóa</th></tr>
+          </thead>
+          <tbody id="cvTblBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 <div id="tooltip"></div>
 
@@ -274,9 +359,13 @@ const UUID = {
 
 let bleDevice = null, bleService = null;
 const chars = {};
+let currentMode = 'EIS'; // 'EIS' hoặc 'CV'
 const points = [];
-const deletedStack = []; // Lưu các điểm vừa xóa để Hoàn tác (Undo)
-const savedSeries = []; // Các mẫu giữ lại để vẽ chồng so sánh trực tiếp trên Web
+const deletedStack = []; // Lưu các điểm EIS vừa xóa để Hoàn tác (Undo)
+const savedSeries = [];  // Các mẫu EIS giữ lại để vẽ chồng so sánh
+const cvPoints = [];
+const cvDeletedStack = []; // Lưu các điểm CV vừa xóa để Hoàn tác (Undo)
+const cvSavedSeries = [];  // Các mẫu CV giữ lại để vẽ chồng so sánh
 let lightReportMode = false;
 let smoothNyquistMode = true;
 let isMeasuring = false;
@@ -284,6 +373,27 @@ let pending = {};
 let hoverIdx = -1;
 const plotMeta = {};
 const enc = new TextEncoder(), dec = new TextDecoder();
+
+function switchMode(mode) {
+  if (mode === currentMode) return;
+  if (isMeasuring) {
+    log('Đang trong lượt đo! Hãy bấm "DỪNG ĐO" trước khi chuyển chế độ.');
+    return;
+  }
+  currentMode = mode;
+  hoverIdx = -1;
+  $('tooltip').style.display = 'none';
+  $('tabEIS').classList.toggle('active', mode === 'EIS');
+  $('tabCV').classList.toggle('active', mode === 'CV');
+  $('eisSettingsGrid').classList.toggle('hidden', mode !== 'EIS');
+  $('cvSettingsGrid').classList.toggle('hidden', mode !== 'CV');
+  $('eisMainArea').classList.toggle('hidden', mode !== 'EIS');
+  $('cvMainArea').classList.toggle('hidden', mode !== 'CV');
+  $('sidebarTitle').textContent = mode === 'EIS' ? 'Thông số cài đặt đo EIS' : 'Thông số cài đặt đo CV';
+  $('btnStart').textContent = mode === 'EIS' ? 'BẮT ĐẦU ĐO EIS' : 'BẮT ĐẦU ĐO CV';
+  log(mode === 'EIS' ? 'Đã chuyển sang chế độ đo EIS (Phổ tổng trở).' : 'Đã chuyển sang chế độ đo CV (Quét thế vòng).');
+  updateUI();
+}
 
 const SERIES_STYLES = [
   { colorDark: '#ef4444', colorLight: '#e11d48', dash: [] },
@@ -346,15 +456,40 @@ async function connectBLE() {
     };
 
     await sub('CURRENTFREQ', v => {
-      if (!isMeasuring) return;
+      if (!isMeasuring || currentMode !== 'EIS') return;
       const f = parseFloat(v);
       if (!isNaN(f)) pending.freq = f;
     });
-    await sub('REAL',  v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.real  = x; });
-    await sub('IMAG',  v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.imag  = x; });
-    await sub('PHASE', v => { if (!isMeasuring) return; const x = parseFloat(v); if (!isNaN(x)) pending.phase = x; });
+    await sub('REAL', v => {
+      if (!isMeasuring) return;
+      const x = parseFloat(v);
+      if (isNaN(x)) return;
+      if (currentMode === 'CV') pending.e = x;
+      else pending.real = x;
+    });
+    await sub('IMAG', v => {
+      if (!isMeasuring) return;
+      const x = parseFloat(v);
+      if (isNaN(x)) return;
+      if (currentMode === 'CV') pending.i = x;
+      else pending.imag = x;
+    });
+    await sub('PHASE', v => {
+      if (!isMeasuring || currentMode !== 'EIS') return;
+      const x = parseFloat(v);
+      if (!isNaN(x)) pending.phase = x;
+    });
     await sub('MAGNITUDE', v => {
       if (!isMeasuring) return;
+      if (currentMode === 'CV') {
+        const cyc = parseInt(v, 10);
+        if (!isNaN(pending.e) && !isNaN(pending.i)) {
+          cvPoints.push({ cycle: isNaN(cyc) ? 1 : cyc, e: pending.e, i: pending.i });
+          pending = {};
+          updateUI();
+        }
+        return;
+      }
       const mag = parseFloat(v);
       if (!isNaN(pending.freq) && !isNaN(mag)) {
         const ph = isNaN(pending.phase) ? 0 : pending.phase;
@@ -368,13 +503,25 @@ async function connectBLE() {
     });
     await sub('RCT', v => {
       if (!isMeasuring) return;
+      if (currentMode === 'CV') {
+        if (v === 'CV_DONE') {
+          isMeasuring = false;
+          $('btnStop').disabled = true;
+          setStatus('Đã đo CV xong!', 'ok');
+          log(`Hoàn tất đo CV! Tổng ${cvPoints.length} điểm.`);
+          updateUI();
+        }
+        return;
+      }
       isMeasuring = false;
       $('btnStop').disabled = true;
       $('valRct').textContent = Number(v).toFixed(2) + ' Ω';
       setStatus('Đã đo xong!', 'ok');
       log('Hoàn tất! Rct = ' + v + ' Ω');
+      updateUI();
     });
     await sub('RS', v => {
+      if (currentMode !== 'EIS') return;
       $('valRs').textContent = Number(v).toFixed(2) + ' Ω';
       log('Rs = ' + v + ' Ω');
     });
@@ -396,22 +543,36 @@ async function writeStr(key, val) {
 
 async function applySettings() {
   try {
-    log('Đang gửi SETTINGS xuống mạch...');
-    await writeStr('STARTFREQ',  $('startFreq').value);
-    await writeStr('ENDFREQ',    $('endFreq').value);
-    await writeStr('NUMPOINTS',  $('numPoints').value);
-    await writeStr('RCALVAL',    $('rcalVal').value);
-    await writeStr('NUMCYCLES',  $('numCycles').value);
-    await writeStr('DELAYSECS',  $('delaySecs').value);
-    await writeStr('BIASVOLT',   $('biasVolt').value);
-    await writeStr('ZEROVOLT',   $('zeroVolt').value);
-    await writeStr('EXTGAIN',    $('extGain').value);
-    await writeStr('DACGAIN',    $('dacGain').value);
-    await writeStr('RCT',        $('rctEst').value);
-    await writeStr('RS',         $('rsEst').value);
-    await writeStr('FOLDERNAME', $('folderName').value);
-    await writeStr('FILENAME',   $('fileName').value);
-    log('Đã cập nhật SETTINGS thành công!');
+    if (currentMode === 'CV') {
+      log('Đang gửi thông số CV xuống mạch...');
+      await writeStr('STARTFREQ',  $('cvStart').value);
+      await writeStr('ENDFREQ',    $('cvV1').value);
+      await writeStr('BIASVOLT',   $('cvV2').value);
+      await writeStr('ZEROVOLT',   $('cvStep').value);
+      await writeStr('DELAYSECS',  $('cvRate').value);
+      await writeStr('NUMCYCLES',  $('cvCycles').value);
+      await writeStr('RCALVAL',    $('cvRtia').value);
+      await writeStr('FOLDERNAME', $('cvFolder').value);
+      await writeStr('FILENAME',   $('cvFile').value);
+      log('Đã cập nhật thông số CV thành công!');
+    } else {
+      log('Đang gửi SETTINGS EIS xuống mạch...');
+      await writeStr('STARTFREQ',  $('startFreq').value);
+      await writeStr('ENDFREQ',    $('endFreq').value);
+      await writeStr('NUMPOINTS',  $('numPoints').value);
+      await writeStr('RCALVAL',    $('rcalVal').value);
+      await writeStr('NUMCYCLES',  $('numCycles').value);
+      await writeStr('DELAYSECS',  $('delaySecs').value);
+      await writeStr('BIASVOLT',   $('biasVolt').value);
+      await writeStr('ZEROVOLT',   $('zeroVolt').value);
+      await writeStr('EXTGAIN',    $('extGain').value);
+      await writeStr('DACGAIN',    $('dacGain').value);
+      await writeStr('RCT',        $('rctEst').value);
+      await writeStr('RS',         $('rsEst').value);
+      await writeStr('FOLDERNAME', $('folderName').value);
+      await writeStr('FILENAME',   $('fileName').value);
+      log('Đã cập nhật SETTINGS EIS thành công!');
+    }
   } catch (err) {
     log('Lỗi gửi SETTINGS: ' + err.message);
   }
@@ -420,20 +581,23 @@ async function applySettings() {
 async function saveToSD() {
   if (!bleDevice || !bleDevice.gatt.connected || !chars.START) return;
   try {
-    const folder = $('folderName').value.trim() || 'doanks';
-    const curName = ($('fileName').value.trim() || 'eis_web.csv').replace(/\.csv$/i, '');
-    const inputName = prompt(`Nhập tên file muốn lưu vào thẻ nhớ SD (thư mục /${folder}/):`, curName);
-    if (inputName === null) return; // Người dùng bấm Hủy
+    const isCV = currentMode === 'CV';
+    const folderEl = isCV ? $('cvFolder') : $('folderName');
+    const fileEl   = isCV ? $('cvFile')   : $('fileName');
+    const folder = folderEl.value.trim() || 'doanks';
+    const curName = (fileEl.value.trim() || (isCV ? 'cv_web.csv' : 'eis_web.csv')).replace(/\.csv$/i, '');
+    const inputName = prompt(`Nhập tên file ${isCV ? 'CV' : 'EIS'} muốn lưu vào thẻ nhớ SD (thư mục /${folder}/):`, curName);
+    if (inputName === null) return;
     let cleanName = inputName.trim().replace(/[^a-zA-Z0-9_\-\.]/g, '_');
-    if (!cleanName) cleanName = 'eis_data';
+    if (!cleanName) cleanName = isCV ? 'cv_data' : 'eis_data';
     if (!cleanName.toLowerCase().endsWith('.csv')) cleanName += '.csv';
-    $('fileName').value = cleanName;
+    fileEl.value = cleanName;
 
     await writeStr('FOLDERNAME', folder);
     await writeStr('FILENAME', cleanName);
     await new Promise(r => setTimeout(r, 80));
-    await chars.START.writeValue(new Uint8Array([2]));
-    log(`Đã gửi lệnh LƯU THẺ NHỚ SD → /${folder}/${cleanName}`);
+    await chars.START.writeValue(new Uint8Array([isCV ? 5 : 2]));
+    log(`Đã gửi lệnh LƯU ${isCV ? 'CV' : 'EIS'} THẺ NHỚ SD → /${folder}/${cleanName}`);
   } catch (err) {
     log('Lỗi gửi lệnh lưu thẻ nhớ SD: ' + err.message);
   }
@@ -460,18 +624,32 @@ async function startSweep() {
       await stopSweep();
       await new Promise(r => setTimeout(r, 300));
     }
-    points.length = 0;
-    deletedStack.length = 0;
     pending = {};
-    $('valRct').textContent = '-- Ω';
-    $('valRs').textContent = '-- Ω';
-    updateUI();
-    await applySettings();
-    isMeasuring = true;
-    $('btnStop').disabled = false;
-    setStatus('Đang đo EIS...', 'run');
-    await chars.START.writeValue(new Uint8Array([1]));
-    log('Đã gửi lệnh START! Đồ thị sẽ vẽ trực tiếp từng điểm...');
+    if (currentMode === 'CV') {
+      cvPoints.length = 0;
+      cvDeletedStack.length = 0;
+      $('valIpa').textContent = '-- µA';
+      $('valIpc').textContent = '-- µA';
+      updateUI();
+      await applySettings();
+      isMeasuring = true;
+      $('btnStop').disabled = false;
+      setStatus('Đang đo CV...', 'run');
+      await chars.START.writeValue(new Uint8Array([4]));
+      log('Đã gửi lệnh START CV! Đồ thị quét thế vòng sẽ vẽ trực tiếp...');
+    } else {
+      points.length = 0;
+      deletedStack.length = 0;
+      $('valRct').textContent = '-- Ω';
+      $('valRs').textContent = '-- Ω';
+      updateUI();
+      await applySettings();
+      isMeasuring = true;
+      $('btnStop').disabled = false;
+      setStatus('Đang đo EIS...', 'run');
+      await chars.START.writeValue(new Uint8Array([1]));
+      log('Đã gửi lệnh START EIS! Đồ thị sẽ vẽ trực tiếp từng điểm...');
+    }
   } catch (err) {
     isMeasuring = false;
     $('btnStop').disabled = true;
@@ -498,9 +676,10 @@ function drawSmoothPath(ctx, pts) {
   ctx.stroke();
 }
 
-function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
+function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false, isCV=false) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   const ctx = canvas.getContext('2d');
@@ -565,6 +744,23 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
 
   ctx.strokeStyle = borderCol; ctx.lineWidth = lightReportMode ? 1.4 : 1;
   ctx.strokeRect(pad.l, pad.t, pw, ph);
+
+  // Vẽ đường gốc E = 0 và I = 0 cho đồ thị CV để dễ đọc đỉnh oxi hóa / khử
+  if (isCV) {
+    ctx.save();
+    ctx.strokeStyle = lightReportMode ? 'rgba(15,23,42,0.35)' : 'rgba(148,163,184,0.35)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1;
+    if (minX < 0 && maxX > 0) {
+      const zx = sx(0);
+      ctx.beginPath(); ctx.moveTo(zx, pad.t); ctx.lineTo(zx, pad.t + ph); ctx.stroke();
+    }
+    if (minY < 0 && maxY > 0) {
+      const zy = sy(0);
+      ctx.beginPath(); ctx.moveTo(pad.l, zy); ctx.lineTo(pad.l + pw, zy); ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Axis labels
   ctx.fillStyle = labelCol;
@@ -638,7 +834,8 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false) {
 
   // Legend when >= 1 saved series
   const activeLegends = seriesList.filter(s => s.xs.length > 0 && s.label);
-  if (activeLegends.length > 1 || (activeLegends.length === 1 && savedSeries.length > 0)) {
+  const curSaved = isCV ? cvSavedSeries : savedSeries;
+  if (activeLegends.length > 1 || (activeLegends.length === 1 && curSaved.length > 0)) {
     const lx = pad.l + 12, ly = pad.t + 10;
     const lh = activeLegends.length * 18 + 10;
     ctx.fillStyle = lightReportMode ? 'rgba(255,255,255,0.9)' : 'rgba(15,23,42,0.85)';
@@ -666,8 +863,10 @@ function fmtNum(n) {
   return n.toFixed(2);
 }
 
-function buildSeries(extractX, extractY, liveColorDark, liveColorLight) {
-  const list = savedSeries.map((s, idx) => {
+function buildSeries(extractX, extractY, liveColorDark, liveColorLight, useCV=false) {
+  const saved = useCV ? cvSavedSeries : savedSeries;
+  const livePts = useCV ? cvPoints : points;
+  const list = saved.map((s, idx) => {
     const st = SERIES_STYLES[idx % SERIES_STYLES.length];
     return {
       label: s.name,
@@ -678,35 +877,48 @@ function buildSeries(extractX, extractY, liveColorDark, liveColorLight) {
       isLive: false
     };
   });
-  const liveStyle = SERIES_STYLES[savedSeries.length % SERIES_STYLES.length];
+  const liveStyle = SERIES_STYLES[saved.length % SERIES_STYLES.length];
   list.push({
-    label: savedSeries.length ? ('Mẫu ' + (savedSeries.length + 1) + ' (hiện tại)') : 'Đang đo',
-    xs: points.map(extractX),
-    ys: points.map(extractY),
-    color: savedSeries.length ? (lightReportMode ? liveStyle.colorLight : liveStyle.colorDark)
-                              : (lightReportMode ? liveColorLight : liveColorDark),
-    dash: savedSeries.length ? liveStyle.dash : [],
+    label: saved.length ? ('Mẫu ' + (saved.length + 1) + ' (hiện tại)') : 'Đang đo',
+    xs: livePts.map(extractX),
+    ys: livePts.map(extractY),
+    color: saved.length ? (lightReportMode ? liveStyle.colorLight : liveStyle.colorDark)
+                        : (lightReportMode ? liveColorLight : liveColorDark),
+    dash: saved.length ? liveStyle.dash : [],
     isLive: true
   });
   return list;
 }
 
 function renderPlotsOnly() {
-  drawPlot($('cvNyquist'), buildSeries(p => p.real, p => p.imag, '#38bdf8', '#e11d48'), 'Z thực (Ω)', '-Z ảo (Ω)', true);
-  drawPlot($('cvMag'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.mag, '#22c55e', '#2563eb'), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', false);
-  drawPlot($('cvPhase'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.phase, '#f59e0b', '#d97706'), 'log₁₀(Tần số [Hz])', 'Góc pha (°)', false);
+  if (currentMode === 'CV') {
+    drawPlot($('cvPlotCanvas'), buildSeries(p => p.e, p => p.i, '#38bdf8', '#2563eb', true), 'Điện thế E (mV)', 'Dòng điện I (µA)', false, true);
+  } else {
+    drawPlot($('cvNyquist'), buildSeries(p => p.real, p => p.imag, '#38bdf8', '#e11d48', false), 'Z thực (Ω)', '-Z ảo (Ω)', true, false);
+    drawPlot($('cvMag'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.mag, '#22c55e', '#2563eb', false), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', false, false);
+    drawPlot($('cvPhase'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.phase, '#f59e0b', '#d97706', false), 'log₁₀(Tần số [Hz])', 'Góc pha (°)', false, false);
+  }
 }
 
 function showTooltip(idx, clientX, clientY) {
   const tt = $('tooltip');
-  if (idx < 0 || idx >= points.length) { tt.style.display = 'none'; return; }
-  const p = points[idx];
-  tt.innerHTML = `
-    <div class="tt-title">Điểm #${idx + 1} — ${p.freq.toFixed(2)} Hz</div>
-    <div class="tt-row"><span>Biên độ |Z|:</span><b>${p.mag.toFixed(2)} Ω</b></div>
-    <div class="tt-row"><span>Góc pha:</span><b>${p.phase.toFixed(2)} °</b></div>
-    <div class="tt-row"><span>Z thực:</span><b>${p.real.toFixed(2)} Ω</b></div>
-    <div class="tt-row"><span>-Z ảo:</span><b>${p.imag.toFixed(2)} Ω</b></div>`;
+  if (currentMode === 'CV') {
+    if (idx < 0 || idx >= cvPoints.length) { tt.style.display = 'none'; return; }
+    const p = cvPoints[idx];
+    tt.innerHTML = `
+      <div class="tt-title">Điểm CV #${idx + 1} — Chu kỳ ${p.cycle}</div>
+      <div class="tt-row"><span>Điện thế E:</span><b>${p.e.toFixed(1)} mV</b></div>
+      <div class="tt-row"><span>Dòng điện I:</span><b>${p.i.toFixed(3)} µA</b></div>`;
+  } else {
+    if (idx < 0 || idx >= points.length) { tt.style.display = 'none'; return; }
+    const p = points[idx];
+    tt.innerHTML = `
+      <div class="tt-title">Điểm #${idx + 1} — ${p.freq.toFixed(2)} Hz</div>
+      <div class="tt-row"><span>Biên độ |Z|:</span><b>${p.mag.toFixed(2)} Ω</b></div>
+      <div class="tt-row"><span>Góc pha:</span><b>${p.phase.toFixed(2)} °</b></div>
+      <div class="tt-row"><span>Z thực:</span><b>${p.real.toFixed(2)} Ω</b></div>
+      <div class="tt-row"><span>-Z ảo:</span><b>${p.imag.toFixed(2)} Ω</b></div>`;
+  }
   tt.style.display = 'block';
   const tw = tt.offsetWidth, th = tt.offsetHeight;
   let left = clientX + 14, top = clientY + 14;
@@ -720,13 +932,14 @@ function setHover(idx, clientX=null, clientY=null) {
   if (hoverIdx !== idx) {
     hoverIdx = idx;
     renderPlotsOnly();
-    document.querySelectorAll('#tblBody tr').forEach((tr, i) => tr.classList.toggle('hl', i === hoverIdx));
+    const tblSel = currentMode === 'CV' ? '#cvTblBody tr' : '#tblBody tr';
+    document.querySelectorAll(tblSel).forEach((tr, i) => tr.classList.toggle('hl', i === hoverIdx));
   }
   if (clientX !== null && idx >= 0) showTooltip(idx, clientX, clientY);
   else if (idx < 0) $('tooltip').style.display = 'none';
 }
 
-['cvNyquist', 'cvMag', 'cvPhase'].forEach(id => {
+['cvNyquist', 'cvMag', 'cvPhase', 'cvPlotCanvas'].forEach(id => {
   const cv = $(id);
   const handleMove = (clientX, clientY) => {
     const pts = plotMeta[id] || [];
@@ -743,7 +956,8 @@ function setHover(idx, clientX=null, clientY=null) {
   cv.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
   cv.addEventListener('mouseleave', () => setHover(-1));
   cv.addEventListener('dblclick', () => {
-    if (hoverIdx >= 0 && hoverIdx < points.length) deletePoint(hoverIdx);
+    const arr = currentMode === 'CV' ? cvPoints : points;
+    if (hoverIdx >= 0 && hoverIdx < arr.length) deletePoint(hoverIdx);
   });
   cv.addEventListener('touchstart', e => {
     if (e.touches.length) handleMove(e.touches[0].clientX, e.touches[0].clientY);
@@ -754,6 +968,16 @@ function setHover(idx, clientX=null, clientY=null) {
 });
 
 function deletePoint(idx) {
+  if (currentMode === 'CV') {
+    if (idx < 0 || idx >= cvPoints.length) return;
+    const [removed] = cvPoints.splice(idx, 1);
+    cvDeletedStack.push({ idx, pt: removed });
+    hoverIdx = -1;
+    $('tooltip').style.display = 'none';
+    log(`Đã xóa điểm CV #${idx + 1} (${removed.e.toFixed(1)} mV).`);
+    updateUI();
+    return;
+  }
   if (idx < 0 || idx >= points.length) return;
   const [removed] = points.splice(idx, 1);
   deletedStack.push({ idx, pt: removed });
@@ -764,6 +988,14 @@ function deletePoint(idx) {
 }
 
 function undoDelete() {
+  if (currentMode === 'CV') {
+    if (!cvDeletedStack.length) return;
+    const last = cvDeletedStack.pop();
+    cvPoints.splice(Math.min(last.idx, cvPoints.length), 0, last.pt);
+    log(`Đã khôi phục điểm CV (${last.pt.e.toFixed(1)} mV).`);
+    updateUI();
+    return;
+  }
   if (!deletedStack.length) return;
   const last = deletedStack.pop();
   points.splice(Math.min(last.idx, points.length), 0, last.pt);
@@ -772,17 +1004,41 @@ function undoDelete() {
 }
 
 function updateUI() {
-  $('valCount').textContent = points.length;
-  $('btnCSV').disabled = points.length === 0;
-  $('btnPNG').disabled = (points.length === 0 && savedSeries.length === 0);
-  $('btnHold').disabled = points.length === 0;
-  $('btnUndo').disabled = deletedStack.length === 0;
-  $('btnSaveSD').disabled = !(points.length > 0 && bleDevice && bleDevice.gatt.connected);
-  renderPlotsOnly();
+  const isCV = currentMode === 'CV';
+  const curPts = isCV ? cvPoints : points;
+  const curSaved = isCV ? cvSavedSeries : savedSeries;
 
-  $('tblBody').innerHTML = points.map((p, i) =>
-    `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.freq.toFixed(2)}</td><td>${p.mag.toFixed(2)}</td><td>${p.phase.toFixed(2)}</td><td>${p.real.toFixed(2)}</td><td>${p.imag.toFixed(2)}</td><td><button class="btn-del-pt" title="Xóa điểm này" onclick="event.stopPropagation();deletePoint(${i})">✕</button></td></tr>`
-  ).join('');
+  $('btnCSV').disabled = curPts.length === 0;
+  $('btnPNG').disabled = (curPts.length === 0 && curSaved.length === 0);
+  $('btnHold').disabled = curPts.length === 0;
+  $('btnSaveSD').disabled = !(curPts.length > 0 && bleDevice && bleDevice.gatt.connected);
+
+  if (isCV) {
+    $('valCvCount').textContent = cvPoints.length;
+    $('btnCvUndo').disabled = cvDeletedStack.length === 0;
+    if (cvPoints.length > 0) {
+      let maxI = -Infinity, minI = Infinity;
+      for (const p of cvPoints) {
+        if (p.i > maxI) maxI = p.i;
+        if (p.i < minI) minI = p.i;
+      }
+      $('valIpa').textContent = maxI.toFixed(2) + ' µA';
+      $('valIpc').textContent = minI.toFixed(2) + ' µA';
+    } else {
+      $('valIpa').textContent = '-- µA';
+      $('valIpc').textContent = '-- µA';
+    }
+    $('cvTblBody').innerHTML = cvPoints.map((p, i) =>
+      `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.cycle}</td><td>${p.e.toFixed(1)}</td><td>${p.i.toFixed(3)}</td><td><button class="btn-del-pt" title="Xóa điểm này" onclick="event.stopPropagation();deletePoint(${i})">✕</button></td></tr>`
+    ).join('');
+  } else {
+    $('valCount').textContent = points.length;
+    $('btnUndo').disabled = deletedStack.length === 0;
+    $('tblBody').innerHTML = points.map((p, i) =>
+      `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.freq.toFixed(2)}</td><td>${p.mag.toFixed(2)}</td><td>${p.phase.toFixed(2)}</td><td>${p.real.toFixed(2)}</td><td>${p.imag.toFixed(2)}</td><td><button class="btn-del-pt" title="Xóa điểm này" onclick="event.stopPropagation();deletePoint(${i})">✕</button></td></tr>`
+    ).join('');
+  }
+  renderPlotsOnly();
 }
 
 $('btnConnect').onclick = () => {
@@ -794,12 +1050,15 @@ $('btnStart').onclick = startSweep;
 $('btnStop').onclick = stopSweep;
 $('btnSaveSD').onclick = saveToSD;
 $('btnHold').onclick = () => {
-  if (!points.length) return;
-  const defName = 'Mẫu ' + (savedSeries.length + 1);
-  const name = prompt('Đặt tên cho đường mẫu này để giữ lại so sánh:', defName);
+  const isCV = currentMode === 'CV';
+  const curPts = isCV ? cvPoints : points;
+  const curSaved = isCV ? cvSavedSeries : savedSeries;
+  if (!curPts.length) return;
+  const defName = 'Mẫu ' + (curSaved.length + 1);
+  const name = prompt(`Đặt tên cho đường mẫu ${isCV ? 'CV' : 'EIS'} này để giữ lại so sánh:`, defName);
   if (name === null) return;
-  savedSeries.push({ name: name.trim() || defName, pts: points.map(p => ({ ...p })) });
-  log(`Đã giữ lại "${name.trim() || defName}" (${points.length} điểm) để so sánh chồng đồ thị.`);
+  curSaved.push({ name: name.trim() || defName, pts: curPts.map(p => ({ ...p })) });
+  log(`Đã giữ lại "${name.trim() || defName}" (${curPts.length} điểm) để so sánh chồng đồ thị.`);
   updateUI();
 };
 $('btnTheme').onclick = () => {
@@ -813,24 +1072,48 @@ $('btnSmoothNyq').onclick = () => {
   renderPlotsOnly();
 };
 $('btnUndo').onclick = undoDelete;
+$('btnCvUndo').onclick = undoDelete;
 $('btnClear').onclick = () => {
-  points.length = 0;
-  deletedStack.length = 0;
-  savedSeries.length = 0;
+  if (currentMode === 'CV') {
+    cvPoints.length = 0;
+    cvDeletedStack.length = 0;
+    cvSavedSeries.length = 0;
+  } else {
+    points.length = 0;
+    deletedStack.length = 0;
+    savedSeries.length = 0;
+  }
   updateUI();
 };
 
 $('btnCSV').onclick = () => {
-  const rows = ['Index,Freq_Hz,Magnitude_Ohm,Phase_Deg,Zreal_Ohm,NegZimag_Ohm'];
-  points.forEach((p, i) => rows.push(`${i+1},${p.freq},${p.mag},${p.phase},${p.real},${p.imag}`));
+  const isCV = currentMode === 'CV';
+  let rows, fname;
+  if (isCV) {
+    rows = ['Index,Cycle,E_mV,I_uA'];
+    cvPoints.forEach((p, i) => rows.push(`${i+1},${p.cycle},${p.e},${p.i}`));
+    fname = ($('cvFile').value || 'HELPStat_CV') + (String($('cvFile').value).endsWith('.csv') ? '' : '.csv');
+  } else {
+    rows = ['Index,Freq_Hz,Magnitude_Ohm,Phase_Deg,Zreal_Ohm,NegZimag_Ohm'];
+    points.forEach((p, i) => rows.push(`${i+1},${p.freq},${p.mag},${p.phase},${p.real},${p.imag}`));
+    fname = ($('fileName').value || 'HELPStat_EIS') + (String($('fileName').value).endsWith('.csv') ? '' : '.csv');
+  }
   const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = ($('fileName').value || 'HELPStat_EIS') + (String($('fileName').value).endsWith('.csv') ? '' : '.csv');
+  a.download = fname;
   a.click();
 };
 
 $('btnPNG').onclick = () => {
+  if (currentMode === 'CV') {
+    const c = $('cvPlotCanvas');
+    const a = document.createElement('a');
+    a.href = c.toDataURL('image/png');
+    a.download = 'HELPStat_CV_Plot.png';
+    a.click();
+    return;
+  }
   const c1 = $('cvNyquist'), c2 = $('cvMag'), c3 = $('cvPhase');
   const out = document.createElement('canvas');
   out.width = c1.width; out.height = c1.height + Math.max(c2.height, c3.height) + 20;
