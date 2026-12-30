@@ -219,11 +219,11 @@
       </div>
       <div class="field">
         <label>Bước thế (mV)</label>
-        <input id="cvStep" type="number" value="10" min="2" step="any">
+        <input id="cvStep" type="number" value="10" min="1" step="any">
       </div>
       <div class="field">
         <label>Tốc độ quét (mV/s)</label>
-        <input id="cvRate" type="number" value="50" min="5" step="any">
+        <input id="cvRate" type="number" value="50" min="0.1" step="any">
       </div>
       <div class="field">
         <label>Số chu kỳ</label>
@@ -778,8 +778,8 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false, isCV=fals
   // Draw each series (saved + live)
   seriesList.forEach(s => {
     if (!s.xs.length) return;
-    const screenPts = s.xs.map((x, i) => ({ x: sx(x), y: sy(s.ys[i]), idx: i }));
-    if (s.isLive) plotMeta[canvas.id] = screenPts;
+    const screenPts = s.xs.map((x, i) => ({ x: sx(x), y: sy(s.ys[i]), idx: (s.origIdxs ? s.origIdxs[i] : i) }));
+    if (s.isLive) plotMeta[canvas.id].push(...screenPts);
 
     // Nếu là Nyquist ở chế độ mượt: gộp/làm mượt các điểm tần số cao bị rung ngược để không tạo nút thắt rối
     let linePts = screenPts;
@@ -809,8 +809,8 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false, isCV=fals
     ctx.restore();
 
     if (!lightReportMode || s.isLive) {
-      screenPts.forEach((pt, i) => {
-        const isHl = s.isLive && (i === hoverIdx);
+      screenPts.forEach((pt) => {
+        const isHl = s.isLive && (pt.idx === hoverIdx);
         if (isHl) {
           ctx.save();
           ctx.strokeStyle = lightReportMode ? 'rgba(15,23,42,0.35)' : 'rgba(248,250,252,0.35)';
@@ -890,9 +890,48 @@ function buildSeries(extractX, extractY, liveColorDark, liveColorLight, useCV=fa
   return list;
 }
 
+const CV_CYCLE_COLORS = [
+  { dark: '#e2e8f0', light: '#1e293b' }, // Chu kỳ 1: xám đen (giống OriginPro)
+  { dark: '#ef4444', light: '#dc2626' }, // Chu kỳ 2: đỏ
+  { dark: '#38bdf8', light: '#2563eb' }, // Chu kỳ 3: xanh dương
+  { dark: '#22c55e', light: '#059669' }, // Chu kỳ 4: xanh lá
+  { dark: '#c084fc', light: '#7c3aed' }  // Chu kỳ 5: tím
+];
+
+function buildCvSeries() {
+  if (cvSavedSeries.length > 0) {
+    return buildSeries(p => p.e, p => p.i, '#38bdf8', '#2563eb', true);
+  }
+  const byCycle = new Map();
+  cvPoints.forEach((p, origIdx) => {
+    const c = p.cycle || 1;
+    if (!byCycle.has(c)) byCycle.set(c, { xs: [], ys: [], origIdxs: [] });
+    const g = byCycle.get(c);
+    g.xs.push(p.e);
+    g.ys.push(p.i);
+    g.origIdxs.push(origIdx);
+  });
+  const list = [];
+  const sortedCycles = Array.from(byCycle.keys()).sort((a, b) => a - b);
+  sortedCycles.forEach((cyc, idx) => {
+    const g = byCycle.get(cyc);
+    const col = CV_CYCLE_COLORS[idx % CV_CYCLE_COLORS.length];
+    list.push({
+      label: 'Chu kỳ ' + cyc,
+      xs: g.xs,
+      ys: g.ys,
+      origIdxs: g.origIdxs,
+      color: lightReportMode ? col.light : col.dark,
+      dash: [],
+      isLive: true
+    });
+  });
+  return list;
+}
+
 function renderPlotsOnly() {
   if (currentMode === 'CV') {
-    drawPlot($('cvPlotCanvas'), buildSeries(p => p.e, p => p.i, '#38bdf8', '#2563eb', true), 'Điện thế E (mV)', 'Dòng điện I (µA)', false, true);
+    drawPlot($('cvPlotCanvas'), buildCvSeries(), 'Điện thế E (mV)', 'Dòng điện I (µA)', false, true);
   } else {
     drawPlot($('cvNyquist'), buildSeries(p => p.real, p => p.imag, '#38bdf8', '#e11d48', false), 'Z thực (Ω)', '-Z ảo (Ω)', true, false);
     drawPlot($('cvMag'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.mag, '#22c55e', '#2563eb', false), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', false, false);
