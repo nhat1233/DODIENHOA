@@ -702,47 +702,131 @@ function drawPlot(canvas, seriesList, xLabel, yLabel, isNyquist=false, isCV=fals
   const allX = [], allY = [];
   seriesList.forEach(s => { s.xs.forEach(v => allX.push(v)); s.ys.forEach(v => allY.push(v)); });
 
-  let minX = allX.length ? Math.min(...allX) : 0, maxX = allX.length ? Math.max(...allX) : 1;
-  let minY = allY.length ? Math.min(...allY) : 0, maxY = allY.length ? Math.max(...allY) : 1;
-  if (isNyquist && allX.length) {
-    if (minX > 0) minX = 0;
-    if (minY > 0) minY = 0;
+  function niceStep(range, targetCount) {
+    const rough = range / Math.max(targetCount, 1);
+    const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / pow10;
+    let step;
+    if (norm <= 1.2) step = 1;
+    else if (norm <= 2.4) step = 2;
+    else if (norm <= 5.5) step = 5;
+    else step = 10;
+    return step * pow10;
   }
-  if (minX === maxX) { minX -= 1; maxX += 1; }
-  if (minY === maxY) { minY -= 1; maxY += 1; }
-  const dx = (maxX - minX) * 0.08, dy = (maxY - minY) * 0.1;
-  if (!(isNyquist && minX === 0)) minX -= dx;
-  maxX += dx;
-  if (!(isNyquist && minY === 0)) minY -= dy;
-  maxY += dy;
+
+  let minX = allX.length ? Math.min(...allX) : (isCV ? 0.4 : 0);
+  let maxX = allX.length ? Math.max(...allX) : (isCV ? 2.0 : 1);
+  let minY = allY.length ? Math.min(...allY) : (isCV ? -2 : 0);
+  let maxY = allY.length ? Math.max(...allY) : (isCV ? 2 : 1);
+
+  let xTicks = null, yTicks = null, xDecimals = 1, yDecimals = 1;
+  if (isCV) {
+    // Khung truc CV chuan OriginPro: moc dien ap dep (0.4, 0.6, ..., 2.0 V) & dong dien dep (mA)
+    if (minX === maxX) { minX -= 0.2; maxX += 0.2; }
+    if (minY === maxY) { minY -= 0.5; maxY += 0.5; }
+    const xStep = (minX >= 0.3 && maxX <= 2.05) ? 0.2 : niceStep(maxX - minX, 7);
+    const xTickStart = (minX >= 0.35 && maxX <= 2.05) ? Math.min(0.4, Math.floor(minX / xStep) * xStep) : Math.floor(minX / xStep) * xStep;
+    const xTickEnd   = (minX >= 0.35 && maxX <= 2.05) ? Math.max(2.0, Math.ceil(maxX / xStep) * xStep)  : Math.ceil(maxX / xStep) * xStep;
+    minX = xTickStart - xStep * 0.35;
+    maxX = xTickEnd + xStep * 0.35;
+    xTicks = [];
+    for (let v = xTickStart; v <= xTickEnd + xStep * 1e-4; v += xStep) xTicks.push(Math.round(v * 1e6) / 1e6);
+    xDecimals = xStep < 0.1 ? 2 : (xStep < 1 ? 1 : 0);
+
+    const yPad = (maxY - minY) * 0.1;
+    const yStep = niceStep((maxY - minY) + 2 * yPad, 6);
+    const yTickStart = Math.floor((minY - yPad * 0.5) / yStep) * yStep;
+    const yTickEnd   = Math.ceil((maxY + yPad * 0.5) / yStep) * yStep;
+    minY = yTickStart;
+    maxY = yTickEnd;
+    yTicks = [];
+    for (let v = yTickStart; v <= yTickEnd + yStep * 1e-4; v += yStep) yTicks.push(Math.round(v * 1e6) / 1e6);
+    yDecimals = yStep < 0.01 ? 3 : (yStep < 0.1 ? 2 : (yStep < 1 ? 1 : 0));
+  } else {
+    if (isNyquist && allX.length) {
+      if (minX > 0) minX = 0;
+      if (minY > 0) minY = 0;
+    }
+    if (minX === maxX) { minX -= 1; maxX += 1; }
+    if (minY === maxY) { minY -= 1; maxY += 1; }
+    const dx = (maxX - minX) * 0.08, dy = (maxY - minY) * 0.1;
+    if (!(isNyquist && minX === 0)) minX -= dx;
+    maxX += dx;
+    if (!(isNyquist && minY === 0)) minY -= dy;
+    maxY += dy;
+  }
 
   const sx = x => pad.l + ((x - minX) / (maxX - minX)) * pw;
   const sy = y => pad.t + ph - ((y - minY) / (maxY - minY)) * ph;
 
   // Grid & frame
   ctx.strokeStyle = gridCol; ctx.lineWidth = 1;
-  ctx.fillStyle = tickCol; ctx.font = (lightReportMode ? '12px "Times New Roman", serif' : '11px Segoe UI, sans-serif');
-  for (let i = 0; i <= 5; i++) {
-    const gx = pad.l + (pw * i) / 5;
-    const gy = pad.t + (ph * i) / 5;
-    ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+  ctx.fillStyle = tickCol; ctx.font = (lightReportMode ? 'bold 12px "Times New Roman", serif' : '11px Segoe UI, sans-serif');
 
-    if (lightReportMode) {
-      ctx.strokeStyle = borderCol;
-      ctx.beginPath(); ctx.moveTo(gx, pad.t + ph); ctx.lineTo(gx, pad.t + ph - 5); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + 5); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + 5, gy); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(pad.l + pw, gy); ctx.lineTo(pad.l + pw - 5, gy); ctx.stroke();
+  if (isCV && xTicks && yTicks) {
+    // Vẽ lưới & mốc chia tròn đẹp kiểu OriginPro cho đồ thị CV
+    xTicks.forEach((xv, idx) => {
+      const gx = sx(xv);
+      if (gx < pad.l - 1 || gx > pad.l + pw + 1) return;
       ctx.strokeStyle = gridCol;
-    }
+      ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+      ctx.strokeStyle = borderCol; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(gx, pad.t + ph); ctx.lineTo(gx, pad.t + ph + 5); ctx.stroke();
+      if (lightReportMode) {
+        ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + 5); ctx.stroke();
+      }
+      // Minor tick giua 2 moc chinh
+      if (idx + 1 < xTicks.length) {
+        const mx = sx((xv + xTicks[idx + 1]) / 2);
+        ctx.beginPath(); ctx.moveTo(mx, pad.t + ph); ctx.lineTo(mx, pad.t + ph + 3); ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      ctx.fillStyle = tickCol;
+      ctx.textAlign = 'center';
+      ctx.fillText(xv.toFixed(xDecimals), gx, pad.t + ph + 18);
+    });
+    yTicks.forEach((yv, idx) => {
+      const gy = sy(yv);
+      if (gy < pad.t - 1 || gy > pad.t + ph + 1) return;
+      ctx.strokeStyle = gridCol;
+      ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
+      ctx.strokeStyle = borderCol; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l - 5, gy); ctx.stroke();
+      if (lightReportMode) {
+        ctx.beginPath(); ctx.moveTo(pad.l + pw, gy); ctx.lineTo(pad.l + pw - 5, gy); ctx.stroke();
+      }
+      if (idx + 1 < yTicks.length) {
+        const my = sy((yv + yTicks[idx + 1]) / 2);
+        ctx.beginPath(); ctx.moveTo(pad.l, my); ctx.lineTo(pad.l - 3, my); ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      ctx.fillStyle = tickCol;
+      ctx.textAlign = 'right';
+      ctx.fillText(yv.toFixed(yDecimals), pad.l - 8, gy + 4);
+    });
+  } else {
+    for (let i = 0; i <= 5; i++) {
+      const gx = pad.l + (pw * i) / 5;
+      const gy = pad.t + (ph * i) / 5;
+      ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
 
-    const xv = minX + ((maxX - minX) * i) / 5;
-    const yv = maxY - ((maxY - minY) * i) / 5;
-    ctx.textAlign = 'center';
-    ctx.fillText(fmtNum(xv), gx, pad.t + ph + 16);
-    ctx.textAlign = 'right';
-    ctx.fillText(fmtNum(yv), pad.l - 6, gy + 4);
+      if (lightReportMode) {
+        ctx.strokeStyle = borderCol;
+        ctx.beginPath(); ctx.moveTo(gx, pad.t + ph); ctx.lineTo(gx, pad.t + ph - 5); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + 5); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + 5, gy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pad.l + pw, gy); ctx.lineTo(pad.l + pw - 5, gy); ctx.stroke();
+        ctx.strokeStyle = gridCol;
+      }
+
+      const xv = minX + ((maxX - minX) * i) / 5;
+      const yv = maxY - ((maxY - minY) * i) / 5;
+      ctx.textAlign = 'center';
+      ctx.fillText(fmtNum(xv), gx, pad.t + ph + 16);
+      ctx.textAlign = 'right';
+      ctx.fillText(fmtNum(yv), pad.l - 6, gy + 4);
+    }
   }
 
   ctx.strokeStyle = borderCol; ctx.lineWidth = lightReportMode ? 1.4 : 1;
@@ -903,15 +987,15 @@ const CV_CYCLE_COLORS = [
 
 function buildCvSeries() {
   if (cvSavedSeries.length > 0) {
-    return buildSeries(p => p.e, p => p.i, '#38bdf8', '#2563eb', true);
+    return buildSeries(p => p.e / 1000, p => p.i / 1000, '#38bdf8', '#2563eb', true);
   }
   const byCycle = new Map();
   cvPoints.forEach((p, origIdx) => {
     const c = p.cycle || 1;
     if (!byCycle.has(c)) byCycle.set(c, { xs: [], ys: [], origIdxs: [] });
     const g = byCycle.get(c);
-    g.xs.push(p.e);
-    g.ys.push(p.i);
+    g.xs.push(p.e / 1000);
+    g.ys.push(p.i / 1000);
     g.origIdxs.push(origIdx);
   });
   const list = [];
@@ -934,7 +1018,7 @@ function buildCvSeries() {
 
 function renderPlotsOnly() {
   if (currentMode === 'CV') {
-    drawPlot($('cvPlotCanvas'), buildCvSeries(), 'Điện thế E (mV)', 'Dòng điện I (µA)', false, true);
+    drawPlot($('cvPlotCanvas'), buildCvSeries(), 'Điện áp (V)', 'Dòng điện (mA)', false, true);
   } else {
     drawPlot($('cvNyquist'), buildSeries(p => p.real, p => p.imag, '#38bdf8', '#e11d48', false), 'Z thực (Ω)', '-Z ảo (Ω)', true, false);
     drawPlot($('cvMag'), buildSeries(p => Math.log10(Math.max(p.freq, 1e-3)), p => p.mag, '#22c55e', '#2563eb', false), 'log₁₀(Tần số [Hz])', 'Biên độ |Z| (Ω)', false, false);
@@ -949,8 +1033,8 @@ function showTooltip(idx, clientX, clientY) {
     const p = cvPoints[idx];
     tt.innerHTML = `
       <div class="tt-title">Điểm CV #${idx + 1} — Chu kỳ ${p.cycle}</div>
-      <div class="tt-row"><span>Điện thế E:</span><b>${p.e.toFixed(1)} mV</b></div>
-      <div class="tt-row"><span>Dòng điện I:</span><b>${p.i.toFixed(3)} µA</b></div>`;
+      <div class="tt-row"><span>Điện áp:</span><b>${(p.e / 1000).toFixed(3)} V (${p.e.toFixed(1)} mV)</b></div>
+      <div class="tt-row"><span>Dòng điện:</span><b>${(p.i / 1000).toFixed(4)} mA (${p.i.toFixed(2)} µA)</b></div>`;
   } else {
     if (idx < 0 || idx >= points.length) { tt.style.display = 'none'; return; }
     const p = points[idx];
@@ -1064,11 +1148,11 @@ function updateUI() {
         if (p.i > maxI) maxI = p.i;
         if (p.i < minI) minI = p.i;
       }
-      $('valIpa').textContent = maxI.toFixed(2) + ' µA';
-      $('valIpc').textContent = minI.toFixed(2) + ' µA';
+      $('valIpa').textContent = (maxI / 1000).toFixed(3) + ' mA';
+      $('valIpc').textContent = (minI / 1000).toFixed(3) + ' mA';
     } else {
-      $('valIpa').textContent = '-- µA';
-      $('valIpc').textContent = '-- µA';
+      $('valIpa').textContent = '-- mA';
+      $('valIpc').textContent = '-- mA';
     }
     $('cvTblBody').innerHTML = cvPoints.map((p, i) =>
       `<tr onmouseenter="setHover(${i})" onmouseleave="setHover(-1)" class="${i===hoverIdx?'hl':''}"><td>${i+1}</td><td>${p.cycle}</td><td>${p.e.toFixed(1)}</td><td>${p.i.toFixed(3)}</td><td><button class="btn-del-pt" title="Xóa điểm này" onclick="event.stopPropagation();deletePoint(${i})">✕</button></td></tr>`
