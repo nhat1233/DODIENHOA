@@ -249,6 +249,9 @@
         <label>Tên file CV thẻ SD</label>
         <input id="cvFile" type="text" value="cv_web.csv">
       </div>
+      <div id="cvHighVHint" class="hidden" style="grid-column: span 2; background: rgba(245,158,11,0.14); border: 1px solid #f59e0b; color: #fcd34d; border-radius: 6px; padding: 7px 9px; font-size: 0.78rem; line-height: 1.4;">
+        ⚡ <b>Chế độ áp cao (&gt;1300 mV):</b> Kẹp ngược cực pin — cực <b>(−) vào WE</b>, cực <b>(+) vào CE + RE</b> (mạch tự đảo dấu chuẩn).
+      </div>
     </div>
 
     <div style="margin-top:10px; display:flex; gap:8px;">
@@ -1166,6 +1169,17 @@ $('btnPNG').onclick = () => {
   a.download = 'HELPStat_EIS_Plots.png';
   a.click();
 };
+
+function updateCvHighVHint() {
+  const maxE = Math.max(
+    parseFloat($('cvStart').value) || 0,
+    parseFloat($('cvV1').value) || 0,
+    parseFloat($('cvV2').value) || 0
+  );
+  $('cvHighVHint').classList.toggle('hidden', maxE <= 1300);
+}
+['cvStart', 'cvV1', 'cvV2'].forEach(id => $(id).addEventListener('input', updateCvHighVHint));
+updateCvHighVHint();
 
 window.addEventListener('resize', updateUI);
 updateUI();
